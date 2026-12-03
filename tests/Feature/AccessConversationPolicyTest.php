@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\GenericUser;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\DB;
@@ -17,10 +18,15 @@ use Qiick\AiConversations\Data\ConversationActorData;
 use Qiick\AiConversations\Policies\AccessConversationPolicy;
 
 it('uses the verified web actor and active Access team and locks the live account', function (): void {
+    $isAccessRegistered = false;
+    app()->beforeResolving(AccessContext::class, function () use (&$isAccessRegistered): void {
+        expect($isAccessRegistered)->toBeTrue();
+    });
     $policy = app(ConversationPolicyContract::class);
     expect($policy)->toBeInstanceOf(AccessConversationPolicy::class)
         ->and($policy->actor())->toBeNull();
 
+    $isAccessRegistered = true;
     app()->instance(AccessContext::class, new AccessContext);
     expect($policy->actor())->toBeNull();
 
@@ -68,6 +74,8 @@ it('uses the verified web actor and active Access team and locks the live accoun
         AccessContext::clear();
         expect(fn () => $policy->lockActor($actor))->toThrow(AuthorizationException::class);
         AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, null));
+        expect($policy->actor())->toBeNull();
+        AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, new GenericUser(['id' => 213])));
         expect($policy->actor())->toBeNull();
         AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, $member));
         expect($policy->actor())->toBeNull();
