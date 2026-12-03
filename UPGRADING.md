@@ -2,7 +2,7 @@
 
 ## 0.1.0-beta
 
-Run the SDK migrations first. For a new installation, the package creates the context table on the SDK connection. Applications with a context table should disable the package migration and keep the original migration in their migration history. Add missing columns through an additive application migration. Excubia already has the required context columns. Instituta needs JSON metadata for package-written contexts.
+Run the SDK migrations first. For a new installation, the package creates the context table on the SDK connection. Applications with a context table should disable the package migration and keep the original migration in their migration history. Add missing columns through an additive application migration.
 
 Keep existing SDK IDs and public IDs. The package denies interactive access to legacy conversations lacking a context. Attribute those only if the host can prove their original organisation. Until then, they remain available to authorized subject export and erasure.
 
