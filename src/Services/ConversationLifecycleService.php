@@ -90,7 +90,14 @@ final readonly class ConversationLifecycleService
         ];
 
         if ($this->artifacts !== null && $ids !== []) {
-            $conversationIds = array_values(array_filter($ids, is_string(...)));
+            $conversationIds = [];
+
+            foreach ($ids as $id) {
+                if (is_string($id)) {
+                    $conversationIds[] = $id;
+                }
+            }
+
             $this->connection()->afterCommit(fn () => $this->artifacts->forget($conversationIds));
         }
 

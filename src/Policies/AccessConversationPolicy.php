@@ -21,32 +21,37 @@ final readonly class AccessConversationPolicy implements ConversationPolicyContr
 
     public function actor(): ?ConversationActorData
     {
-        if (! $this->container->bound(AccessContext::class) || ! $this->container->bound(TeamContextContract::class)) {
+        $member = $this->member();
+
+        if ($member === null || ! $this->container->bound(TeamContextContract::class)) {
             return null;
         }
 
-        $context = $this->container->make(AccessContext::class)->get();
         $organisationId = $this->container->make(TeamContextContract::class)->currentId();
 
-        return $context?->kind === ActorKindEnum::WebSession && $context->user instanceof Model && is_string($organisationId)
-            ? ConversationActorData::forParticipant($context->user, $organisationId)
-            : null;
+        return is_string($organisationId) ? ConversationActorData::forParticipant($member, $organisationId) : null;
     }
 
     public function lockActor(ConversationActorData $actor): void
     {
-        $current = $this->actor();
-
-        if ($current === null || ! $current->matches($actor->participantType, $actor->participantId) || $current->organisationId !== $actor->organisationId) {
-            throw new AuthorizationException('The assistant conversation is unavailable.');
-        }
-
-        $member = $this->container->make(AccessContext::class)->get()?->user;
+        $member = $this->member();
         $sdkConnection = (new ConversationContext)->getConnection();
 
-        if (! $member instanceof Model || $member->getConnection() !== $sdkConnection
-            || $member->newQuery()->whereKey($actor->participantId)->lockForUpdate()->first() === null) {
+        if ($member === null || $member->getConnection() !== $sdkConnection
+            || $member->newQuery()->whereKey($actor->participantId)->lockForUpdate()->first() === null
+            || $this->actor() != $actor) {
             throw new AuthorizationException('The assistant conversation is unavailable.');
         }
+    }
+
+    private function member(): ?Model
+    {
+        if (! $this->container->bound(AccessContext::class)) {
+            return null;
+        }
+
+        $context = $this->container->make(AccessContext::class)->get();
+
+        return $context?->kind === ActorKindEnum::WebSession && $context->user instanceof Model ? $context->user : null;
     }
 }

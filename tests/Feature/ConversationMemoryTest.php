@@ -253,7 +253,11 @@ it('deletes only visible histories and prunes expired legacy histories and orpha
     config(['ai-conversations.retention_days' => '7']);
     $this->artisan('ai-conversations:prune', ['--dry-run' => true])->expectsOutput('Would prune 3 conversations or orphan messages.')->assertSuccessful();
     expect(Conversation::query()->count())->toBe(3);
+    DB::connection()->enableQueryLog();
     $this->artisan('ai-conversations:prune')->expectsOutput('Pruned 3 conversations or orphan messages.')->assertSuccessful();
+    $batchReads = array_filter(DB::connection()->getQueryLog(), fn (array $query): bool => str_contains(strtolower($query['query']), 'limit 250'));
+    expect($batchReads)->toHaveCount(2);
+    DB::connection()->disableQueryLog();
     expect(Conversation::query()->pluck('id')->all())->toBe([$fresh])
         ->and(ConversationContext::query()->pluck('conversation_id')->all())->toBe([$fresh])
         ->and(DB::table('agent_conversation_messages')->count())->toBe(0);
@@ -391,4 +395,11 @@ it('scopes erasure to its normalized organisation and includes owned orphans onl
         ->and(DB::table('agent_conversation_messages')->count())->toBe(2);
     expect(fn () => $eraser->erase('invalid', $userPublicId, AiConversationsEraser::DELETE))->toThrow(InvalidArgumentException::class)
         ->and(fn () => $eraser->erase($userId, $userPublicId, AiConversationsEraser::DELETE, organisationId: 'invalid'))->toThrow(InvalidArgumentException::class);
+});
+
+it('streams a new conversation without an existing lease or before callback', function (): void {
+    $event = new TextDelta('event', 'message', 'New', 1);
+    $raw = new StreamableAgentResponse('invocation', fn (): array => [$event], new Meta);
+    $stream = app(ConversationTurnService::class)->wrapStream($this->owner, null, 60, $raw);
+    expect(iterator_to_array($stream))->toBe([$event]);
 });

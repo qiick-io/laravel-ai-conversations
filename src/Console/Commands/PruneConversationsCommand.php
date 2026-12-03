@@ -16,8 +16,6 @@ final class PruneConversationsCommand extends Command
 
     protected $description = 'Prune expired AI conversations and legacy orphan messages';
 
-    private const int BATCH_SIZE = 250;
-
     public function handle(ConversationLifecycleService $lifecycle): int
     {
         $configuredDays = config('ai-conversations.retention_days');
@@ -53,12 +51,12 @@ final class PruneConversationsCommand extends Command
         }
 
         $deleted = 0;
-        $expired->select('id')->chunkById(self::BATCH_SIZE, function (Collection $conversations) use ($lifecycle, $expired, &$deleted): void {
+        $expired->select('id')->chunkById(250, function (Collection $conversations) use ($lifecycle, $expired, &$deleted): void {
             $deleted += $lifecycle->connection()->transaction(
                 fn (): int => $lifecycle->remove((clone $expired)->whereKey($conversations->modelKeys()), 'pruned')['conversations'],
             );
         });
-        $orphanMessages->select('id')->chunkById(self::BATCH_SIZE, function (Collection $messages) use ($orphanMessages, &$deleted): void {
+        $orphanMessages->select('id')->chunkById(250, function (Collection $messages) use ($orphanMessages, &$deleted): void {
             $deleted += (clone $orphanMessages)->whereKey($messages->modelKeys())->toBase()->delete();
         });
 
