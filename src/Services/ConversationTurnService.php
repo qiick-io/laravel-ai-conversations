@@ -6,10 +6,14 @@ namespace Qiick\AiConversations\Services;
 
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 use Laravel\Ai\Models\Conversation;
+use Laravel\Ai\Responses\StreamableAgentResponse;
+use Qiick\AiConversations\Responses\GuardedConversationStreamResponse;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
+use Throwable;
 
 /** @api Serializes complete turns, including approval decisions, on an existing conversation. */
 final readonly class ConversationTurnService
@@ -27,6 +31,23 @@ final readonly class ConversationTurnService
      */
     public function run(object $participant, ?string $conversationId, int $leaseSeconds, Closure $turn): mixed
     {
+        $lock = $this->acquire($participant, $conversationId, $leaseSeconds);
+
+        try {
+            return $turn();
+        } finally {
+            $lock?->release();
+        }
+    }
+
+    /** Keep the lease through iteration, including callbacks where the SDK stores its response. */
+    public function wrapStream(object $participant, ?string $conversationId, int $leaseSeconds, StreamableAgentResponse $stream, ?Closure $before = null): StreamableAgentResponse
+    {
+        return new GuardedConversationStreamResponse($stream, fn (): ?Lock => $this->acquire($participant, $conversationId, $leaseSeconds), $before);
+    }
+
+    private function acquire(object $participant, ?string $conversationId, int $leaseSeconds): ?Lock
+    {
         $actor = $this->access->authorizeActor();
 
         if (! $actor->matches(Conversation::participantType($participant), Conversation::participantKey($participant))) {
@@ -34,7 +55,7 @@ final readonly class ConversationTurnService
         }
 
         if ($conversationId === null) {
-            return $turn();
+            return null;
         }
 
         if ($leaseSeconds < 1) {
@@ -51,10 +72,12 @@ final readonly class ConversationTurnService
         try {
             // Access may have changed between the first authorization and acquisition.
             $this->access->authorizeStored($this->access->authorizeActor(), $conversationId);
-
-            return $turn();
-        } finally {
+        } catch (Throwable $exception) {
             $lock->release();
+
+            throw $exception;
         }
+
+        return $lock;
     }
 }

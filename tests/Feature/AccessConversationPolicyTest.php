@@ -60,6 +60,13 @@ it('uses the verified web actor and active Access team and locks the live accoun
             ->and(fn () => $policy->lockActor(new ConversationActorData($actor->participantType, 214, $organisationId)))->toThrow(AuthorizationException::class)
             ->and(fn () => $policy->lockActor(new ConversationActorData($actor->participantType, 213, (string) Str::uuid7())))->toThrow(AuthorizationException::class);
 
+        config(['database.connections.other_conversation_connection' => config('database.connections.'.config('database.default'))]);
+        config(['ai.conversations.connection' => 'other_conversation_connection']);
+        expect(fn () => $policy->lockActor($actor))->toThrow(AuthorizationException::class);
+        config(['ai.conversations.connection' => null]);
+
+        AccessContext::clear();
+        expect(fn () => $policy->lockActor($actor))->toThrow(AuthorizationException::class);
         AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, null));
         expect($policy->actor())->toBeNull();
         AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, $member));

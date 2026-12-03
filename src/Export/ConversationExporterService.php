@@ -35,14 +35,14 @@ final readonly class ConversationExporterService
         $conversationIds = (clone $owned)->select('id');
 
         return $this->lifecycle->connection()->transaction(fn (): array => [
-            (new Conversation)->getTable() => ['basis' => 'observed', 'rows' => array_values((clone $owned)->orderBy('id')
+            (new Conversation)->getTable() => ['basis' => 'observed', 'rows' => [...(clone $owned)->orderBy('id')
                 ->get(['id', 'title', 'created_at', 'updated_at'])->map(fn (Conversation $conversation): array => [
-                    'id' => $this->stringValue($conversation->getKey()),
+                    'id' => $this->stringValue($conversation->getAttribute('id')),
                     'title' => $this->stringValue($conversation->getAttribute('title')),
                     'created_at' => $this->instant($conversation->getAttribute('created_at')),
                     'updated_at' => $this->instant($conversation->getAttribute('updated_at')),
-                ])->all())],
-            ConversationContext::TABLE => ['basis' => 'observed', 'rows' => array_values(ConversationContext::query()->useWritePdo()
+                ])->all()]],
+            ConversationContext::TABLE => ['basis' => 'observed', 'rows' => [...ConversationContext::query()->useWritePdo()
                 ->whereIn('conversation_id', $conversationIds)->orderBy('id')->get()->map(fn (ConversationContext $context): array => [
                     'conversation_id' => $context->conversation_id,
                     'public_id' => $context->public_id,
@@ -50,8 +50,8 @@ final readonly class ConversationExporterService
                     'schema_version' => $context->schema_version,
                     'created_at' => $this->utcDateTime($context->getRawOriginal('created_at')),
                     'updated_at' => $this->utcDateTime($context->getRawOriginal('updated_at')),
-                ] + ($contextMetadata === null ? [] : $contextMetadata($context)))->all())],
-            (new ConversationMessage)->getTable() => ['basis' => 'observed', 'rows' => array_values(ConversationMessage::query()->useWritePdo()
+                ] + ($contextMetadata === null ? [] : $contextMetadata($context)))->all()]],
+            (new ConversationMessage)->getTable() => ['basis' => 'observed', 'rows' => [...ConversationMessage::query()->useWritePdo()
                 ->where('participant_type', $participantType)->where('participant_id', $participantId)
                 ->where(fn (Builder $messages): Builder => $messages->whereIn('conversation_id', $conversationIds)
                     ->orWhereIn('id', $this->lifecycle->orphanMessages()->select('id')))
@@ -61,7 +61,7 @@ final readonly class ConversationExporterService
                     'role' => $this->stringValue($message->getAttribute('role')),
                     'content' => $this->stringValue($message->getAttribute('content')),
                     'created_at' => $this->instant($message->getAttribute('created_at')),
-                ])->all())],
+                ])->all()]],
         ]);
     }
 

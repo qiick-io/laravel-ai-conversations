@@ -90,7 +90,6 @@ final readonly class OrganisationConversationStoreService implements Conversatio
                 'conversation_id' => $conversationId,
                 'organisation_id' => $actor->organisationId,
                 'metadata' => '{}',
-                'schema_version' => 1,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);

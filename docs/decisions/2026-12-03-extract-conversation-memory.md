@@ -1,4 +1,4 @@
-# Extract organisation-scoped conversation memory
+# 2026-12-03: Extract organisation-scoped conversation memory
 
 Instituta #440 and Excubia #634 each added an organisation boundary around the Laravel AI database conversation store. This package shares that policy seam and conversation lifecycle while retaining the upstream SQL schemas and SDK replay behavior.
 

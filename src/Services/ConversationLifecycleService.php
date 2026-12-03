@@ -6,18 +6,21 @@ namespace Qiick\AiConversations\Services;
 
 use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
 use Laravel\Ai\Models\Conversation;
 use Laravel\Ai\Models\ConversationMessage;
+use Qiick\AiConversations\Contracts\ConversationArtifactEraserContract;
 use Qiick\AiConversations\Events\ConversationChangedEvent;
 use Qiick\AiConversations\Models\ConversationContext;
 
 /** @api Removes complete conversation histories and the SDK messages that have no foreign key. */
 final readonly class ConversationLifecycleService
 {
-    public function __construct(private ConversationAccessService $access, private ConversationAuditService $audit) {}
+    public function __construct(
+        private ConversationAccessService $access,
+        private ConversationAuditService $audit,
+        private ?ConversationArtifactEraserContract $artifacts = null,
+    ) {}
 
     /** @param list<string> $conversationIds */
     public function deleteSelected(object $participant, array $conversationIds): int
@@ -86,6 +89,11 @@ final readonly class ConversationLifecycleService
             'conversations' => Conversation::query()->whereKey($ids)->toBase()->delete(),
         ];
 
+        if ($this->artifacts !== null && $ids !== []) {
+            $conversationIds = array_values(array_filter($ids, is_string(...)));
+            $this->connection()->afterCommit(fn () => $this->artifacts->forget($conversationIds));
+        }
+
         if ($action !== null) {
             foreach ($contextRows as $context) {
                 $this->audit->record($this->connection(), new ConversationChangedEvent($action, $context->public_id, $context->organisation_id));
@@ -93,32 +101,5 @@ final readonly class ConversationLifecycleService
         }
 
         return $counts;
-    }
-
-    public function prune(int $retentionDays, bool $isDryRun = false): int
-    {
-        if ($retentionDays < 1) {
-            throw new InvalidArgumentException('Conversation retention must be at least one day.');
-        }
-
-        $cutoff = now()->subDays($retentionDays);
-        $expired = Conversation::query()->useWritePdo()->where('updated_at', '<', $cutoff);
-        $orphanMessages = $this->orphanMessages()->where('updated_at', '<', $cutoff);
-
-        if ($isDryRun) {
-            return $expired->count() + $orphanMessages->count();
-        }
-
-        $deleted = 0;
-        $expired->select('id')->chunkById(250, function (Collection $conversations) use ($expired, &$deleted): void {
-            $deleted += $this->connection()->transaction(
-                fn (): int => $this->remove((clone $expired)->whereKey($conversations->modelKeys()), 'pruned')['conversations'],
-            );
-        });
-        $orphanMessages->select('id')->chunkById(250, function (Collection $messages) use ($orphanMessages, &$deleted): void {
-            $deleted += (clone $orphanMessages)->whereKey($messages->modelKeys())->toBase()->delete();
-        });
-
-        return $deleted;
     }
 }

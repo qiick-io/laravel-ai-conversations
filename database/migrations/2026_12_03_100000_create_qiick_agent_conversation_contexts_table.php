@@ -21,11 +21,13 @@ return new class extends AiMigration
             $table->uuid('public_id')->unique();
             $table->string('conversation_id', 36)->unique();
             $table->foreign('conversation_id')->references('id')->on($conversationsTable)->cascadeOnDelete();
-            $table->uuid('organisation_id')->index();
 
             if (is_string($organisationsTable)) {
-                $table->foreign('organisation_id')->references('id')->on($organisationsTable)->restrictOnDelete();
+                $table->foreignUuid('organisation_id')->index()->constrained($organisationsTable)->restrictOnDelete();
+            } else {
+                $table->uuid('organisation_id')->index();
             }
+
             $table->json('metadata');
             $table->unsignedSmallInteger('schema_version')->default(1);
             $table->dateTime('created_at');

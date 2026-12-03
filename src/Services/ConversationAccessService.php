@@ -28,7 +28,7 @@ final readonly class ConversationAccessService
 
     public static function isConversationId(string $id): bool
     {
-        return strlen($id) === 36 && strtolower($id) === $id && Str::isUuid($id);
+        return Str::isUuid($id) && strtolower($id) === $id;
     }
 
     /** @return Builder<Conversation> */
@@ -70,10 +70,9 @@ final readonly class ConversationAccessService
 
         if ($isWrite) {
             $this->policy()->lockActor($actor);
-            $conversations->lockForUpdate();
         }
 
-        return $conversations->first() ?? throw new AuthorizationException('The assistant conversation is unavailable.');
+        return ($isWrite ? $conversations->lockForUpdate() : $conversations)->first() ?? throw new AuthorizationException('The assistant conversation is unavailable.');
     }
 
     /**

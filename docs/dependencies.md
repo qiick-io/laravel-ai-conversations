@@ -1,10 +1,14 @@
 # Dependencies and privacy inventory
 
-| Runtime dependency | Use |
+| Dependency | Use |
 | --- | --- |
-| PHP ^8.4 and Illuminate ^12 or ^13 | Container, database, migrations, console, scheduling and atomic cache locks. |
-| Laravel AI SDK ^1.4.2 | Existing database conversation store, models and vendor tables. |
-| qiick/laravel-access (optional) | Verified web actor and active team. Hosts may bind their own policy. |
+| `php` | PHP 8.4 or newer in the 8.x line. |
+| `illuminate/console` | Artisan commands and scheduling. |
+| `illuminate/contracts` | Container, cache locks and event dispatch. |
+| `illuminate/database` | Transactions, migrations and Eloquent. |
+| `illuminate/support` | Provider discovery and configuration. |
+| `laravel/ai` | The SDK database store, models and tables. |
+| `qiick/laravel-access` (optional) | Verified web actor and active team. Hosts may bind their own policy. |
 
 The tests install Testbench, Pest, Larastan, Pint and the current Laravel Access contract. The package introduces no HTTP destinations, telemetry or external installations.
 

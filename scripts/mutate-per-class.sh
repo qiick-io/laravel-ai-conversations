@@ -30,6 +30,7 @@ esac
 # src/Testing/ is excluded above: test fakes for products (fleet convention F14).
 no_mutant_files=(
   src/Contracts/ConversationPolicyContract.php # interface
+  src/Contracts/ConversationArtifactEraserContract.php # interface
   src/Events/ConversationChangedEvent.php # readonly event payload
   src/Events/SubjectErasedEvent.php # readonly event payload
 )

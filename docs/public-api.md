@@ -2,6 +2,7 @@
 
 The following symbols and configuration keys are public in 0.1.x. A pre-1.0 minor may change them with an entry in UPGRADING.md.
 
+- `Qiick\AiConversations\Contracts\ConversationArtifactEraserContract` (interface)
 - `Qiick\AiConversations\Contracts\ConversationPolicyContract` (interface)
 - `Qiick\AiConversations\Data\ConversationActorData` (class)
 - `Qiick\AiConversations\Erasure\AiConversationsEraser` (class)
@@ -33,7 +34,7 @@ The vendor:publish tags are ai-conversations-config and ai-conversations-migrati
 
 A policy returns the current verified actor or null. The service checks that the morph type, participant key and organisation match a stored context. A legacy conversation without one is unavailable. Use find($participant, $publicOrSdkId) to resolve either ID into the SDK's model and visibleTo($participant) to build scoped lists. The SDK's own store methods continue to take SDK IDs. lockActor() runs inside a write transaction and must recheck the account and membership, sharing the host's deactivation lock.
 
-ConversationTurnService::run($participant, $sdkId, $leaseSeconds, $turn) executes the callback for an active owner. A conflicting turn returns HTTP 409. It releases the lock on success and failure. A new conversation uses a null ID. ConversationLifecycleService::deleteSelected() deletes only visible histories. ai-conversations:prune deletes inactive histories and aged legacy orphan messages in batches and supports --dry-run. Retention uses the SDK's updated_at.
+ConversationTurnService::run($participant, $sdkId, $leaseSeconds, $turn) executes the callback for an active owner. A conflicting turn returns HTTP 409. It releases the lock on success and failure. A new conversation uses a null ID. wrapStream() keeps the lease while a lazy SDK stream is consumed. ConversationLifecycleService::deleteSelected() deletes only visible histories. ai-conversations:prune deletes inactive histories and aged legacy orphan messages in batches and supports --dry-run. Retention uses the SDK's updated_at.
 
 ConversationChangedEvent fires after commit for creation, assistant turns, user deletion, and pruning. It carries the action, outcome and the public conversation and organisation UUIDs. The same fields, outcome and surface are logged. Applications can consume the event in a dedicated audit sink. SubjectErasedEvent contains only the aggregate ErasureReport.
 
@@ -41,7 +42,7 @@ ConversationChangedEvent fires after commit for creation, assistant turns, user 
 
 ConversationExporterService::export($participant) returns an F37 store map with basis and rows. User messages are provided. Assistant replies, conversation titles and context records are observed. A host can provide an explicit projection of safe context metadata. Authenticate and authorize the request in the host before exporting.
 
-AiConversationsEraser::erase() takes the fleet subject arguments and returns a report with toArray() and changed(). Both modes remove whole histories because free text may still identify the person. A global erasure includes legacy history and participant-owned orphan messages. An organisation-scoped erasure includes only histories attributed to that organisation. Dry-run returns the expected counts and emits no event. The host must deactivate the subject before calling a real erasure and serialize that step with new writes.
+AiConversationsEraser::erase() takes the fleet subject arguments and returns a report with toArray() and changed(). Both modes remove whole histories because free text may still identify the person. A global erasure includes legacy history and participant-owned orphan messages. An organisation-scoped erasure includes only histories attributed to that organisation. Dry-run returns the expected counts and emits no event. The host must deactivate the subject before calling a real erasure and serialize that step with new writes. A host may bind ConversationArtifactEraserContract to clean its conversation-keyed cache or schedule artifact cleanup after each committed deletion. Cleanup must be idempotent and use the host's durable retry mechanism for remote storage.
 
 ## Deprecation policy
 

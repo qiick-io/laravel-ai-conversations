@@ -42,9 +42,9 @@ final readonly class AccessConversationPolicy implements ConversationPolicyContr
         }
 
         $member = $this->container->make(AccessContext::class)->get()?->user;
+        $sdkConnection = (new ConversationContext)->getConnection();
 
-        if (! $member instanceof Model
-            || $member->getConnection() !== (new ConversationContext)->getConnection()
+        if (! $member instanceof Model || $member->getConnection() !== $sdkConnection
             || $member->newQuery()->whereKey($actor->participantId)->lockForUpdate()->first() === null) {
             throw new AuthorizationException('The assistant conversation is unavailable.');
         }
