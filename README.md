@@ -1,5 +1,7 @@
 # Laravel AI Conversations
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/qiick-io/laravel-ai-conversations/badge)](https://scorecard.dev/viewer/?uri=github.com/qiick-io/laravel-ai-conversations)
+
 Organisation-scoped conversation memory for the Laravel AI SDK. The package keeps the SDK's conversation and message tables and adds one context row per conversation. It resolves the owner and active organisation on each access, including queued turns and tool approvals.
 
 ## Installation
@@ -15,6 +17,8 @@ The first release is planned as 0.1.0-beta. The package supports PHP 8.4 and 8.5
 Set AI_CONVERSATIONS_RETENTION_DAYS to a positive integer to enable daily pruning. The default is null. Preview the count with php artisan ai-conversations:prune --dry-run. The scheduler requires a shared cache when running on several hosts.
 
 Applications with an existing compatible context table should disable the package migration in their committed configuration. See [UPGRADING.md](UPGRADING.md) for existing data and rollback.
+
+CI uses PHPStan max for PHP static analysis.
 
 ## Documentation
 

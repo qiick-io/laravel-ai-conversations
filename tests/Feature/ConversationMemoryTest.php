@@ -177,7 +177,7 @@ it('serializes turns and releases the lock even after a failure', function (): v
 
         throw new RuntimeException('Turn failed.');
     }))->toThrow(RuntimeException::class, 'Turn failed.');
-    expect($turns->run($this->owner, $id, 90, fn (): string => 'retried'))->toBe('retried');
+    expect($turns->run($this->owner, $id, 1, fn (): string => 'retried'))->toBe('retried');
     expect(Cache::lock('assistant-turn:'.$id, 1)->get())->toBeTrue();
 });
 

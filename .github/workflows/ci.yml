@@ -21,7 +21,6 @@ jobs:
     uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@2fa4ea698619ca1e51eb45a616e252af53d3dc45 # develop after #339
     with:
       app-ui-ref: 2fa4ea698619ca1e51eb45a616e252af53d3dc45
-      exclude-php-versions: '["8.3"]'
 
   tests:
     name: PHP ${{ matrix.php }} Laravel ${{ matrix.laravel }} ${{ matrix.dependency-version }}
@@ -239,3 +238,19 @@ jobs:
 
   reuse:
     uses: qiick-io/app-ui/.github/workflows/reuse.yml@fbabbac2d4504584e10ac171578a9cc4c7801ee7 # app-ui develop
+
+  nightly-failure:
+    needs: [package-matrix, tests, lint, php-quality, databases, erasure, mutation, app-ui-drift, migrations-frozen]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue for the failing run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Nightly CI failed on $(date -u +%F)" \
+            --body "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
