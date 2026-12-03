@@ -1,0 +1,75 @@
+{
+    "$schema": "https://getcomposer.org/schema.json",
+    "name": "qiick/laravel-ai-conversations",
+    "description": "Organisation-scoped conversation memory and privacy lifecycle for the Laravel AI SDK.",
+    "type": "library",
+    "keywords": [
+        "qiick",
+        "laravel",
+        "ai",
+        "conversations"
+    ],
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Qiick",
+            "homepage": "https://qiick.io"
+        }
+    ],
+    "homepage": "https://github.com/qiick-io/laravel-ai-conversations",
+    "support": {
+        "issues": "https://github.com/qiick-io/laravel-ai-conversations/issues",
+        "source": "https://github.com/qiick-io/laravel-ai-conversations"
+    },
+    "require": {
+        "php": "^8.4",
+        "illuminate/console": "^12.0 || ^13.0",
+        "illuminate/contracts": "^12.0 || ^13.0",
+        "illuminate/database": "^12.0 || ^13.0",
+        "illuminate/support": "^12.0 || ^13.0",
+        "laravel/ai": "^1.4.2"
+    },
+    "require-dev": {
+        "larastan/larastan": "^3.3",
+        "laravel/pint": "^1.30",
+        "nunomaduro/collision": "^8.5",
+        "orchestra/testbench": "^10.0 || ^11.0",
+        "pestphp/pest": "^4.0",
+        "pestphp/pest-plugin-mutate": "^4.0",
+        "phpstan/phpstan": "^2.1",
+        "qiick/laravel-access": "dev-develop"
+    },
+    "suggest": {
+        "qiick/laravel-access": "Resolves the verified actor and their active organisation."
+    },
+    "autoload": {
+        "psr-4": {
+            "Qiick\\AiConversations\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Qiick\\AiConversations\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Qiick\\AiConversations\\Laravel\\AiConversationsServiceProvider"
+            ]
+        }
+    },
+    "scripts": {
+        "test": "pest",
+        "lint": "pint --test",
+        "analyse": "phpstan analyse --memory-limit=1G"
+    },
+    "config": {
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        },
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
