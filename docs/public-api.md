@@ -38,6 +38,26 @@ ConversationTurnService::run($participant, $sdkId, $leaseSeconds, $turn) execute
 
 ConversationChangedEvent fires after commit for creation, assistant turns, user deletion, and pruning. It carries the action, outcome and the public conversation and organisation UUIDs. The same fields, outcome and surface are logged. Applications can consume the event in a dedicated audit sink. SubjectErasedEvent contains only the aggregate ErasureReport.
 
+To resume a conversation, resolve its public ID in the verified user's scope
+before passing the SDK ID to the agent. Run the entire prompt and persistence
+inside the lease. In this example, the host configures the agent and a lease
+longer than its provider, tools and persistence timeouts.
+
+```php
+use Qiick\AiConversations\Services\ConversationAccessService;
+use Qiick\AiConversations\Services\ConversationTurnService;
+
+$conversation = app(ConversationAccessService::class)->find($participant, $publicId);
+abort_if($conversation === null, 404);
+
+$response = app(ConversationTurnService::class)->run(
+    $participant,
+    $conversation->id,
+    $turnLeaseSeconds,
+    fn () => $agent->continue($conversation->id, as: $participant)->prompt($prompt),
+);
+```
+
 ## Personal-data requests
 
 ConversationExporterService::export($participant) returns an F37 store map with basis and rows. User messages are provided. Assistant replies, conversation titles and context records are observed. A host can provide an explicit projection of safe context metadata. Authenticate and authorize the request in the host before exporting.
