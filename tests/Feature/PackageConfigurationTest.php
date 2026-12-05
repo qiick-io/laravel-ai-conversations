@@ -15,7 +15,7 @@ it('checks the SDK and package tables and reports a missing context migration', 
 
     Schema::drop(ConversationContext::TABLE);
     $this->artisan('ai-conversations:check')->expectsOutput('Missing AI conversation table: '.ConversationContext::TABLE)->assertFailed();
-});
+})->group('schema-validation');
 
 it('does not register the package migration when it is disabled', function (): void {
     config(['ai-conversations.migrations_load' => false]);
