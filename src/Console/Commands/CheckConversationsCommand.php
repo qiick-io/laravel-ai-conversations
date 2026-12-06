@@ -126,11 +126,12 @@ final class CheckConversationsCommand extends Command
         }
 
         foreach ($requiredKeys as $column => [$table, $onDelete]) {
-            $target = explode('.', $table, 2);
-            $foreignKey = $foreignKeys->first(static function (array $key) use ($column, $target, $onDelete): bool {
-                $reference = count($target) === 2 ? [$key['foreign_schema'], $key['foreign_table']] : [$key['foreign_table']];
+            [$targetSchema, $targetTable] = $schema->parseSchemaAndTable($table);
+            $targetTable = $schema->getConnection()->getTablePrefix().$targetTable;
+            $foreignKey = $foreignKeys->first(static function (array $key) use ($column, $targetSchema, $targetTable, $onDelete): bool {
+                $expected = [[$column], $targetSchema ?? $key['foreign_schema'], $targetTable, ['id'], $onDelete];
 
-                return [$key['columns'], $reference, $key['foreign_columns'], $key['on_delete']] === [[$column], $target, ['id'], $onDelete];
+                return [$key['columns'], $key['foreign_schema'], $key['foreign_table'], $key['foreign_columns'], $key['on_delete']] === $expected;
             });
 
             if ($foreignKey === null) {

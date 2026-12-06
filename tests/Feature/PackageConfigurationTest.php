@@ -9,6 +9,7 @@ use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 use Laravel\Ai\Contracts\ConversationStore;
@@ -241,9 +242,33 @@ it('validates a configured organisation foreign key on the current schema', func
             $table->foreign('organisation_id')->references('id')->on('conversation_test_organisations')->restrictOnDelete();
         });
         $this->artisan('ai-conversations:check')->assertSuccessful();
+
+        config(['ai-conversations.organisations_table' => Schema::getCurrentSchemaName().'.conversation_test_organisations']);
+        $this->artisan('ai-conversations:check')->assertSuccessful();
     } finally {
         Schema::table(ConversationContext::TABLE, fn (Blueprint $table) => $table->dropForeign(['organisation_id']));
         Schema::drop('conversation_test_organisations');
+    }
+})->group('schema-validation');
+
+it('validates foreign keys when the SDK connection uses a table prefix', function (): void {
+    $prefix = 'conversation_check_';
+    $tables = ['agent_conversations', 'agent_conversation_messages', ConversationContext::TABLE];
+
+    foreach ($tables as $table) {
+        Schema::rename($table, $prefix.$table);
+    }
+
+    DB::connection()->setTablePrefix($prefix);
+
+    try {
+        $this->artisan('ai-conversations:check')->assertSuccessful();
+    } finally {
+        DB::connection()->setTablePrefix('');
+
+        foreach (array_reverse($tables) as $table) {
+            Schema::rename($prefix.$table, $table);
+        }
     }
 })->group('schema-validation');
 
