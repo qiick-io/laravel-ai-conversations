@@ -23,13 +23,13 @@ return new class extends AiMigration
             $table->string('conversation_id', 36)->unique();
             $table->foreign('conversation_id')->references('id')->on($conversationsTable)->cascadeOnDelete();
 
-            $table->uuid('organisation_id');
-            $table->index(['organisation_id', 'conversation_id'], ConversationContext::ORGANISATION_INDEX);
-
             if ($organisationsTable !== null) {
-                $table->foreign('organisation_id')->references('id')->on($organisationsTable)->restrictOnDelete();
+                $table->foreignUuid('organisation_id')->constrained($organisationsTable)->restrictOnDelete();
+            } else {
+                $table->uuid('organisation_id');
             }
 
+            $table->index(['organisation_id', 'conversation_id'], ConversationContext::ORGANISATION_INDEX);
             $table->json('metadata');
             $table->unsignedSmallInteger('schema_version')->default(ConversationContext::SCHEMA_VERSION);
             $table->dateTime('created_at');

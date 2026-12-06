@@ -144,7 +144,7 @@ final class CheckConversationsCommand extends Command
     private function checkLock(ConversationConfigurationService $configuration): void
     {
         $store = $configuration->lockStore();
-        $key = 'ai-conversations:v1:check:'.Str::uuid7();
+        $key = sprintf('ai-conversations:v1:check:%s', Str::uuid7());
         $lock = $store->lock($key, self::PROBE_LEASE_SECONDS);
 
         if (! $lock->get()) {

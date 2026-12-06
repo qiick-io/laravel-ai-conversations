@@ -7,6 +7,7 @@ use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\Migrations\Migrator;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
@@ -20,7 +21,10 @@ it('checks the SDK and package tables and reports a missing context migration', 
     $this->artisan('ai-conversations:check')->expectsOutput('AI conversation configuration, schema and turn locks are valid.')->assertSuccessful();
 
     Schema::drop(ConversationContext::TABLE);
-    $this->artisan('ai-conversations:check')->expectsOutput('Missing AI conversation table: '.ConversationContext::TABLE)->assertFailed();
+    $this->artisan('ai-conversations:check')
+        ->expectsOutput('Missing AI conversation table: '.ConversationContext::TABLE)
+        ->doesntExpectOutput('Missing AI conversation unique index: '.ConversationContext::TABLE.'.public_id')
+        ->assertFailed();
 })->group('schema-validation');
 
 it('does not register the package migration when it is disabled', function (): void {
@@ -192,8 +196,8 @@ it('rejects a custom cache store without lock support', function (): void {
 
 it('reports an invalid lock store once during deploy validation', function (): void {
     config(['ai-conversations.lock.store' => 'missing_lock_store']);
-    $this->artisan('ai-conversations:check')
-        ->expectsOutput('ai-conversations.lock.store must name a configured cache store or be null.')->assertFailed();
+    expect(Artisan::call('ai-conversations:check'))->toBe(1)
+        ->and(substr_count(Artisan::output(), 'ai-conversations.lock.store must name a configured cache store or be null.'))->toBe(1);
 });
 
 it('reports when the configured store cannot acquire, contend for or release an exclusive lease', function (bool $canAcquire, bool $isExclusive, bool $canRelease): void {
