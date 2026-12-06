@@ -24,9 +24,11 @@ use Laravel\Ai\Models\ConversationMessage;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Responses\AgentResponse;
 use Laravel\Ai\Responses\Data\ToolResult;
-use Laravel\Ai\Storage\DatabaseConversationStore;
 use Laravel\Ai\Storage\StoredMessage;
 use Qiick\AiConversations\Data\ConversationActorData;
+use Qiick\AiConversations\Enums\ConversationActionEnum;
+use Qiick\AiConversations\Enums\ConversationOperationEnum;
+use Qiick\AiConversations\Enums\ConversationStatusEnum;
 use Qiick\AiConversations\Events\ConversationChangedEvent;
 use Qiick\AiConversations\Models\ConversationContext;
 use Qiick\AiConversations\Services\ConversationAccessService;
@@ -35,10 +37,10 @@ use RuntimeException;
 use Throwable;
 
 /** @internal Decorates the SDK store and retains all its optional capability interfaces. */
-final readonly class OrganisationConversationStoreService implements ConversationStore, PaginatesConversations, ResolvesPendingApprovals, VerifiesConversationOwnership
+final readonly class OrganisationConversationStore implements ConversationStore, PaginatesConversations, ResolvesPendingApprovals, VerifiesConversationOwnership
 {
     public function __construct(
-        private DatabaseConversationStore $store,
+        private UtcDatabaseConversationStore $store,
         private ConversationAccessService $access,
         private ConversationAuditService $audit,
     ) {}
@@ -65,7 +67,7 @@ final readonly class OrganisationConversationStoreService implements Conversatio
         $actor = $this->access->actor();
 
         return $actor !== null && $actor->matches($participantType, $participantId)
-            && ConversationAccessService::isConversationId($conversationId)
+            && ConversationAccessService::isCanonicalUuid($conversationId)
             && $this->access->forActor($actor)->whereKey($conversationId)->exists();
     }
 
@@ -73,27 +75,28 @@ final readonly class OrganisationConversationStoreService implements Conversatio
     {
         $actor = $this->authorizeParticipant($participantType, $participantId);
 
-        if ($id !== null && ! ConversationAccessService::isConversationId($id)) {
+        if ($id !== null && ! ConversationAccessService::isCanonicalUuid($id)) {
             throw new AuthorizationException('The assistant conversation is unavailable.');
         }
 
         $connection = $this->connection();
 
         return $connection->transaction(function () use ($actor, $title, $id, $connection): string {
-            $this->access->policy()->lockActor($actor);
+            $this->access->policy()->lockActor($actor, ConversationOperationEnum::Create);
 
             $conversationId = $this->store->storeConversation($actor->participantType, $actor->participantId, $title, $id);
             $publicId = (string) Str::uuid7();
-            $now = now()->utc();
+            $now = now('UTC');
             $connection->table(ConversationContext::TABLE)->insert([
                 'public_id' => $publicId,
                 'conversation_id' => $conversationId,
                 'organisation_id' => $actor->organisationId,
                 'metadata' => '{}',
+                'schema_version' => ConversationContext::SCHEMA_VERSION,
                 'created_at' => $now,
                 'updated_at' => $now,
             ]);
-            $this->audit->record($connection, new ConversationChangedEvent('created', $publicId, $actor->organisationId));
+            $this->audit->record($connection, new ConversationChangedEvent(ConversationActionEnum::Created, $publicId, $actor->organisationId));
 
             return $conversationId;
         });
@@ -102,7 +105,7 @@ final readonly class OrganisationConversationStoreService implements Conversatio
     /** @param class-string<Agent> $agent */
     public function storeUserMessage(string $conversationId, ?string $participantType, string|int|null $participantId, string $agent, UserMessage $message): string
     {
-        return $this->write($this->authorizeParticipant($participantType, $participantId), $conversationId,
+        return $this->write($this->authorizeParticipant($participantType, $participantId), $conversationId, ConversationOperationEnum::Write,
             fn (): string => $this->store->storeUserMessage($conversationId, $participantType, $participantId, $agent, $message));
     }
 
@@ -111,15 +114,17 @@ final readonly class OrganisationConversationStoreService implements Conversatio
         // The SDK records the exception text in message metadata. Keep the failed status without provider secrets.
         $failure = $exception === null ? null : new RuntimeException('The assistant turn failed.');
 
-        return $this->write($this->authorizeParticipant($participantType, $participantId), $conversationId, function () use ($conversationId, $participantType, $participantId, $prompt, $response, $failure): ?string {
+        return $this->write($this->authorizeParticipant($participantType, $participantId), $conversationId, ConversationOperationEnum::Write, function () use ($conversationId, $participantType, $participantId, $prompt, $response, $failure): ?string {
             $messageId = $this->store->storeAssistantMessage($conversationId, $participantType, $participantId, $prompt, $response, $failure);
-            $context = ConversationContext::query()->useWritePdo()->where('conversation_id', $conversationId)->firstOrFail();
             $status = match (true) {
-                $failure !== null => 'failed',
-                $response->hasPendingApprovals() => 'paused',
-                default => 'completed',
+                $failure !== null => ConversationStatusEnum::Failed,
+                $response->hasPendingApprovals() => ConversationStatusEnum::Paused,
+                default => ConversationStatusEnum::Completed,
             };
-            $this->audit->record($this->connection(), new ConversationChangedEvent('turn', $context->public_id, $context->organisation_id, $status));
+
+            if ($messageId !== null) {
+                $this->record($conversationId, ConversationActionEnum::Turn, $status);
+            }
 
             return $messageId;
         });
@@ -152,8 +157,19 @@ final readonly class OrganisationConversationStoreService implements Conversatio
     /** @param array<int, ToolResult> $toolResults */
     public function storeApprovalResults(string $conversationId, array $toolResults): void
     {
-        $this->write($this->access->authorizeActor(), $conversationId,
-            fn () => $this->store->storeApprovalResults($conversationId, $toolResults));
+        $this->write($this->access->authorizeActor(), $conversationId, ConversationOperationEnum::Approve, function () use ($conversationId, $toolResults): void {
+            $this->store->storeApprovalResults($conversationId, $toolResults);
+
+            if ($toolResults !== []) {
+                $this->record($conversationId, ConversationActionEnum::Approval);
+            }
+        });
+    }
+
+    private function record(string $conversationId, ConversationActionEnum $action, ConversationStatusEnum $status = ConversationStatusEnum::Succeeded): void
+    {
+        $context = ConversationContext::query()->useWritePdo()->where('conversation_id', $conversationId)->firstOrFail();
+        $this->audit->record($this->connection(), new ConversationChangedEvent($action, $context->public_id, $context->organisation_id, $status));
     }
 
     private function authorizeParticipant(?string $participantType, string|int|null $participantId): ConversationActorData
@@ -175,10 +191,10 @@ final readonly class OrganisationConversationStoreService implements Conversatio
      * @param  Closure(): Result  $write
      * @return Result
      */
-    private function write(ConversationActorData $actor, string $conversationId, Closure $write): mixed
+    private function write(ConversationActorData $actor, string $conversationId, ConversationOperationEnum $operation, Closure $write): mixed
     {
-        return $this->connection()->transaction(function () use ($actor, $conversationId, $write): mixed {
-            $this->access->authorizeStored($actor, $conversationId, isWrite: true);
+        return $this->connection()->transaction(function () use ($actor, $conversationId, $operation, $write): mixed {
+            $this->access->authorizeStored($actor, $conversationId, $operation);
 
             return $write();
         });

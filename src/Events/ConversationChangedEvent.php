@@ -4,17 +4,16 @@ declare(strict_types=1);
 
 namespace Qiick\AiConversations\Events;
 
+use Qiick\AiConversations\Enums\ConversationActionEnum;
+use Qiick\AiConversations\Enums\ConversationStatusEnum;
+
 /** @api Identifies a committed conversation lifecycle change for the application's audit sink. */
 final readonly class ConversationChangedEvent
 {
-    /**
-     * @param  'created'|'deleted'|'pruned'|'turn'  $action
-     * @param  'succeeded'|'completed'|'paused'|'failed'  $status
-     */
     public function __construct(
-        public string $action,
-        public string $publicId,
+        public ConversationActionEnum $action,
+        public string $conversationPublicId,
         public string $organisationId,
-        public string $status = 'succeeded',
+        public ConversationStatusEnum $status = ConversationStatusEnum::Succeeded,
     ) {}
 }

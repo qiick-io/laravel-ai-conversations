@@ -2,18 +2,28 @@
 
 ## Upgrading from a beta
 
-Use a disposable database when evaluating an early package revision. Laravel records migration file
-names, so `php artisan migrate` will not replay a create migration that ran
-on a beta.
+Upgrading to the 1.0 schema from a beta requires rebuilding disposable beta tables or adopting the updated schema in a host migration. Laravel records migration file names, so `php artisan migrate` will not replay a create migration from a beta.
 
 1. Select the disposable beta database in the application's configuration.
    `php artisan migrate:fresh --seed` drops **every** table on that connection.
 2. Run `php artisan migrate:fresh --seed` with the new package installed.
 3. Run `php artisan ai-conversations:check` before serving traffic. It checks
-   that both SDK conversation tables and the package context table exist.
+   the writer schema, configuration and turn locks.
 
 If the product owns populated tables, keep the data and bring the schema up
-to date with product migrations.
+to date with product migrations. Add the composite `(organisation_id, conversation_id)` index and verify the columns and keys against the [reference schema](docs/reference-schema.md). Identify the writer's previous timestamp zone before converting existing SDK dates to UTC. Convert once, preserve the original instants, and leave context dates that already hold UTC unchanged.
+
+| Earlier beta | 1.0 contract |
+| --- | --- |
+| `ai-conversations.retention_days` | `ai-conversations.retention.days`. Set it explicitly to `null` to preserve unlimited retention. |
+| `ai-conversations.schedule_prune` | `ai-conversations.retention.schedule` |
+| `ai-conversations:prune` | `ai-conversations:prune-conversations` |
+| `ConversationExporterService::export($participant, $projection)` | `AiConversationsExporter::export($userId, $userPublicId, $publicIds, $organisationId)`. Export host metadata in the host orchestrator. |
+| `ConversationPolicyContract::lockActor($actor)` | `lockActor($actor, $operation, $conversationPublicId)`, with a null conversation ID for creation. |
+| `ConversationArtifactEraserContract::forget($conversationIds)` | `forget($conversations)` with `ConversationArtifactData` entries. |
+| `ConversationChangedEvent::$publicId` and string action/status | `$conversationPublicId` and backed enums. Read `->value` when serializing them. |
+
+Set `ai-conversations.participant_type` to the stored participant model or morph alias. The default Access adapter requires active user principals on the SDK connection. Stop and drain old turn workers before switching to the `ai-conversations:v1:turn:` key, then start workers running the new package. Clear build-time config cache, rebuild it with the deployment settings and run the deploy check.
 
 ## First beta adoption
 

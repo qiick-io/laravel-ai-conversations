@@ -17,7 +17,7 @@ it('keeps the upstream migration and the package foreign key compatible on the a
     expect($catalog->foreignKeysWithoutIndex())->toBe([])
         ->and(Schema::hasColumns('agent_conversations', ['id', 'participant_type', 'participant_id', 'title', 'created_at', 'updated_at']))->toBeTrue()
         ->and(Schema::hasColumns('agent_conversation_messages', ['id', 'conversation_id', 'content', 'attachments', 'steps', 'usage', 'meta', 'status']))->toBeTrue()
-        ->and(Schema::hasIndex(ConversationContext::TABLE, ['organisation_id']))->toBeTrue()
+        ->and(Schema::hasIndex(ConversationContext::TABLE, ['organisation_id', 'conversation_id']))->toBeTrue()
         ->and(Schema::hasIndex(ConversationContext::TABLE, ['public_id'], 'unique'))->toBeTrue()
         ->and(Schema::hasIndex(ConversationContext::TABLE, ['conversation_id'], 'unique'))->toBeTrue();
 

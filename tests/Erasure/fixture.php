@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Qiick\AiConversations\Erasure\AiConversationsEraser;
@@ -73,7 +74,7 @@ return new class implements ErasureFixture
         $personalJson = json_encode($person->searchableValues(), JSON_THROW_ON_ERROR);
         DB::table('agent_conversations')->insert([
             'id' => $conversationId,
-            'participant_type' => 'App\Models\User',
+            'participant_type' => User::class,
             'participant_id' => $person->userId,
             'title' => 'Title '.$person->userPublicId,
             'created_at' => $now,
@@ -90,7 +91,7 @@ return new class implements ErasureFixture
         DB::table('agent_conversation_messages')->insert([
             'id' => (string) Str::uuid7(),
             'conversation_id' => $conversationId,
-            'participant_type' => 'App\Models\User',
+            'participant_type' => User::class,
             'participant_id' => $person->userId,
             'agent' => 'Assistant',
             'role' => 'user',

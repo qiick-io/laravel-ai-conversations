@@ -10,16 +10,24 @@
 | `laravel/ai` | `^1.4.2` | 1.4.2 is the SDK baseline for the conversation and approval contracts used by the decorator. | Database conversation store, models, tables, streams and replay. | Decorates `ConversationStore` and wraps lazy responses to hold the turn lease. Retains the SDK schemas and replay contract. | Laravel | MIT | Store or replay changes could affect owner checks, approvals or persistence. | Implement a compatible store adapter against the existing tables and verify owner, replay and privacy behavior before switching. |
 
 `qiick/laravel-access` is an optional host integration. The default policy uses
-its verified web actor and active team. A host can bind its own
+its verified web actor, active team and persisted user principal. A host can bind its own
 `ConversationPolicyContract` instead. The package introduces no HTTP destinations,
 telemetry or external installations.
 
 | Storage | Data | Lifecycle |
 | --- | --- | --- |
 | SDK conversations | Participant morph and key, title, activity times | Owner-only organisation scope, inactivity retention and subject erasure. |
-| SDK messages | Participant, user and assistant text, SDK attachments, replay steps, usage, metadata and status | Deleted with the history. Subject erasure and retention cover legacy orphan messages. |
+| SDK messages | Participant, user and assistant text, SDK attachments, replay steps, usage, metadata and status | Deleted with the history. Subject erasure also removes the subject's messages inside other histories. A global erasure and retention cover legacy orphan messages. |
 | Contexts | Public conversation UUID, SDK ID, organisation UUID, host metadata, version and UTC dates | Cascades with the SDK conversation. |
-| Lock store | Short-lived lease keyed by SDK conversation ID | Expires automatically and releases after the turn. Use a shared cache in multi-host deployments. |
-| Host audit sink | Public conversation and organisation UUIDs, action, surface and outcome | Configure retention in the host. Subject erasure produces aggregate counts only. |
+| Lock store | Short-lived lease keyed by SDK conversation ID | Uses `ai-conversations.lock.store` or the default cache store. Expires automatically and releases after the turn. |
+| Host audit sink | Public conversation and organisation UUIDs, action, request ID, package, surface and outcome | Configure retention in the host. Subject erasure produces aggregate counts only. |
 
-Export includes conversational text and an opt-in projection of safe metadata. Tool traces, raw provider metadata and attachment references are omitted from this export. The package deletes SQL message rows, including their serialized attachment references and tool traces. Products that store uploaded files or enable provider-side conversation copies must inventory, export and erase those copies through their own storage and provider integration. Provider calls and tools stay in the application.
+## Privacy by default
+
+The package prunes histories after 365 inactive days by default. Hosts can use a shorter period down to one day. The package manages SQL storage and adds no telemetry. Text and metadata are plaintext in SQL. Hosts manage encryption at rest at the database or volume level.
+
+## Export and erasure
+
+The package export includes conversation and message text, safe context identifiers and timestamps. Host context metadata, tool arguments and results, replay steps, provider metadata, usage and attachment references are outside the package projection. The product's export orchestrator supplies the relevant portions for subject-access requests after filtering credentials and other people's data.
+
+The package deletes the SQL message rows, including serialized attachment references and tool traces. Products inventory, export and erase uploaded files and provider-side conversation copies through their own storage and provider integration. Provider calls and tools stay in the application.

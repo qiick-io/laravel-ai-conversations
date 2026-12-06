@@ -31,6 +31,10 @@ esac
 no_mutant_files=(
   src/Contracts/ConversationPolicyContract.php # interface
   src/Contracts/ConversationArtifactEraserContract.php # interface
+  src/Data/ConversationArtifactData.php # readonly identifier payload
+  src/Enums/ConversationActionEnum.php # backed cases only
+  src/Enums/ConversationOperationEnum.php # backed cases only
+  src/Enums/ConversationStatusEnum.php # backed cases only
   src/Events/ConversationChangedEvent.php # readonly event payload
   src/Events/SubjectErasedEvent.php # readonly event payload
 )

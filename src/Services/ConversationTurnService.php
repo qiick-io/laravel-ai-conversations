@@ -7,18 +7,20 @@ namespace Qiick\AiConversations\Services;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Cache\Lock;
-use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 use Laravel\Ai\Models\Conversation;
 use Laravel\Ai\Responses\StreamableAgentResponse;
+use Qiick\AiConversations\Exceptions\ConversationTurnConflictException;
 use Qiick\AiConversations\Responses\GuardedConversationStreamResponse;
-use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Throwable;
 
 /** @api Serializes complete turns, including approval decisions, on an existing conversation. */
 final readonly class ConversationTurnService
 {
-    public function __construct(private ConversationAccessService $access) {}
+    public function __construct(
+        private ConversationAccessService $access,
+        private ConversationConfigurationService $configuration,
+    ) {}
 
     /**
      * Pass the SDK conversation ID after resolving any public ID. The lease must outlive
@@ -63,10 +65,10 @@ final readonly class ConversationTurnService
         }
 
         $this->access->authorizeStored($actor, $conversationId);
-        $lock = Cache::lock('assistant-turn:'.$conversationId, $leaseSeconds);
+        $lock = $this->configuration->lockStore()->lock('ai-conversations:v1:turn:'.$conversationId, $leaseSeconds);
 
         if (! $lock->get()) {
-            throw new ConflictHttpException('An assistant turn is already running.');
+            throw new ConversationTurnConflictException;
         }
 
         try {

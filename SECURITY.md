@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The 0.1 beta line receives security fixes while it is under development. Every published security advisory carries a CVE ID.
+During pre-release development, the `develop` branch receives security fixes. Once 1.0 is released, security fixes are delivered through the supported 1.x release line. Every published security advisory carries a CVE ID.
 
 ## Reporting a vulnerability
 

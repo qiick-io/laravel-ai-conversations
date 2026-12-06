@@ -15,6 +15,7 @@ use Qiick\Access\Enums\ActorKindEnum;
 use Qiick\Access\Laravel\AccessContext;
 use Qiick\AiConversations\Contracts\ConversationPolicyContract;
 use Qiick\AiConversations\Data\ConversationActorData;
+use Qiick\AiConversations\Enums\ConversationOperationEnum;
 use Qiick\AiConversations\Policies\AccessConversationPolicy;
 
 it('uses the verified web actor and active Access team and locks the live account', function (): void {
@@ -50,6 +51,15 @@ it('uses the verified web actor and active Access team and locks the live accoun
 
     Schema::create('conversation_test_accounts', function (Blueprint $table): void {
         $table->id();
+        $table->dateTime('deactivated_at')->nullable();
+    });
+    Schema::create('principals', function (Blueprint $table): void {
+        $table->uuid('id')->primary();
+        $table->unsignedBigInteger('user_id');
+        $table->string('type');
+        $table->uuid('organisation_id');
+        $table->dateTime('deactivated_at')->nullable();
+        $table->dateTime('expires_at')->nullable();
     });
 
     try {
@@ -60,19 +70,43 @@ it('uses the verified web actor and active Access team and locks the live accoun
 
         $teams->switchTo($organisationId);
         $actor = ConversationActorData::forParticipant($member, $organisationId);
+        $principalId = (string) Str::uuid7();
+        expect($policy->actor())->toBeNull();
+        DB::table('principals')->insert([
+            'id' => $principalId, 'user_id' => 213, 'type' => 'user', 'organisation_id' => $organisationId,
+        ]);
         expect($policy->actor())->toEqual($actor);
-        DB::transaction(fn () => $policy->lockActor($actor));
-        expect(fn () => $policy->lockActor(new ConversationActorData('different-morph', 213, $organisationId)))->toThrow(AuthorizationException::class)
-            ->and(fn () => $policy->lockActor(new ConversationActorData($actor->participantType, 214, $organisationId)))->toThrow(AuthorizationException::class)
-            ->and(fn () => $policy->lockActor(new ConversationActorData($actor->participantType, 213, (string) Str::uuid7())))->toThrow(AuthorizationException::class);
+        $lockActor = fn (ConversationActorData $candidate) => DB::transaction(fn () => $policy->lockActor($candidate, ConversationOperationEnum::Create));
+        $lockActor($actor);
+        expect(fn () => $policy->lockActor($actor, ConversationOperationEnum::Create))->toThrow(AuthorizationException::class)
+            ->and(fn () => $lockActor(new ConversationActorData('different-morph', 213, $organisationId)))->toThrow(AuthorizationException::class)
+            ->and(fn () => $lockActor(new ConversationActorData($actor->participantType, 214, $organisationId)))->toThrow(AuthorizationException::class)
+            ->and(fn () => $lockActor(new ConversationActorData($actor->participantType, 213, (string) Str::uuid7())))->toThrow(AuthorizationException::class);
+
+        $account = DB::table('conversation_test_accounts')->where('id', 213);
+        $account->update(['deactivated_at' => now('UTC')]);
+        expect($policy->actor())->toBeNull()->and(fn () => $lockActor($actor))->toThrow(AuthorizationException::class);
+        $account->update(['deactivated_at' => null]);
+
+        $principal = DB::table('principals')->where('id', $principalId);
+        $principal->update(['deactivated_at' => now('UTC')]);
+        expect($policy->actor())->toBeNull()
+            ->and(fn () => $lockActor($actor))->toThrow(AuthorizationException::class);
+        $principal->update(['deactivated_at' => null, 'expires_at' => now('UTC')->subSecond()]);
+        expect(fn () => $lockActor($actor))->toThrow(AuthorizationException::class);
+        $principal->update(['expires_at' => null]);
+
+        $teams->switchTo(213);
+        expect(fn () => $policy->actor())->toThrow(InvalidArgumentException::class, 'The organisation ID must be a lowercase UUID.');
+        $teams->switchTo($organisationId);
 
         config(['database.connections.other_conversation_connection' => config('database.connections.'.config('database.default'))]);
         config(['ai.conversations.connection' => 'other_conversation_connection']);
-        expect(fn () => $policy->lockActor($actor))->toThrow(AuthorizationException::class);
+        expect(fn () => $lockActor($actor))->toThrow(AuthorizationException::class);
         config(['ai.conversations.connection' => null]);
 
         AccessContext::clear();
-        expect(fn () => $policy->lockActor($actor))->toThrow(AuthorizationException::class);
+        expect(fn () => $lockActor($actor))->toThrow(AuthorizationException::class);
         AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, null));
         expect($policy->actor())->toBeNull();
         AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, new GenericUser(['id' => 213])));
@@ -81,8 +115,9 @@ it('uses the verified web actor and active Access team and locks the live accoun
         expect($policy->actor())->toBeNull();
         AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $member));
         DB::table('conversation_test_accounts')->where('id', 213)->delete();
-        expect(fn () => $policy->lockActor($actor))->toThrow(AuthorizationException::class);
+        expect(fn () => $lockActor($actor))->toThrow(AuthorizationException::class);
     } finally {
+        Schema::drop('principals');
         Schema::drop('conversation_test_accounts');
     }
 });

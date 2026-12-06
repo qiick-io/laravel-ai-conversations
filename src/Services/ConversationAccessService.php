@@ -12,6 +12,7 @@ use Illuminate\Support\Str;
 use Laravel\Ai\Models\Conversation;
 use Qiick\AiConversations\Contracts\ConversationPolicyContract;
 use Qiick\AiConversations\Data\ConversationActorData;
+use Qiick\AiConversations\Enums\ConversationOperationEnum;
 use Qiick\AiConversations\Models\ConversationContext;
 
 /** @api Applies one live owner-and-organisation check to lists, IDs and SDK interactions. */
@@ -21,12 +22,11 @@ final readonly class ConversationAccessService
 
     public function actor(): ?ConversationActorData
     {
-        $actor = $this->policy()->actor();
-
-        return $actor !== null && self::isConversationId($actor->organisationId) ? $actor : null;
+        return $this->policy()->actor();
     }
 
-    public static function isConversationId(string $id): bool
+    /** @internal */
+    public static function isCanonicalUuid(string $id): bool
     {
         return Str::isUuid($id) && strtolower($id) === $id;
     }
@@ -44,7 +44,7 @@ final readonly class ConversationAccessService
     /** Resolves a public ID or a legacy SDK ID through the same perimeter. */
     public function find(object $participant, string $id): ?Conversation
     {
-        if (! self::isConversationId($id)) {
+        if (! self::isCanonicalUuid($id)) {
             return null;
         }
 
@@ -60,19 +60,27 @@ final readonly class ConversationAccessService
     }
 
     /** @internal The SDK uses its own ID for storage, even when the caller uses a public ID. */
-    public function authorizeStored(ConversationActorData $actor, string $id, bool $isWrite = false): Conversation
+    public function authorizeStored(ConversationActorData $actor, string $id, ?ConversationOperationEnum $operation = null): Conversation
     {
-        if (! self::isConversationId($id)) {
+        if (! self::isCanonicalUuid($id)) {
             throw new AuthorizationException('The assistant conversation is unavailable.');
         }
 
         $conversations = $this->forActor($actor)->whereKey($id);
 
-        if ($isWrite) {
-            $this->policy()->lockActor($actor);
+        if ($operation !== null) {
+            $publicId = ConversationContext::query()->useWritePdo()
+                ->whereIn('conversation_id', (clone $conversations)->select('id'))->value('public_id');
+
+            if (! is_string($publicId)) {
+                throw new AuthorizationException('The assistant conversation is unavailable.');
+            }
+
+            $this->policy()->lockActor($actor, $operation, $publicId);
+            $conversations->lockForUpdate();
         }
 
-        return ($isWrite ? $conversations->lockForUpdate() : $conversations)->first() ?? throw new AuthorizationException('The assistant conversation is unavailable.');
+        return $conversations->first() ?? throw new AuthorizationException('The assistant conversation is unavailable.');
     }
 
     /**
@@ -98,9 +106,11 @@ final readonly class ConversationAccessService
     }
 
     /** @internal */
-    public function organisationConversationIds(string $organisationId): QueryBuilder
+    public function organisationConversationIds(string $organisationId, bool $isInteractive = true): QueryBuilder
     {
-        return ConversationContext::query()->toBase()->select('conversation_id')->where('organisation_id', $organisationId);
+        $contexts = ConversationContext::query()->toBase()->select('conversation_id')->where('organisation_id', $organisationId);
+
+        return $isInteractive ? $contexts->where('schema_version', ConversationContext::SCHEMA_VERSION) : $contexts;
     }
 
     /** @internal */
