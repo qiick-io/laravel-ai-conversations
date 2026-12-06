@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Ai\Migrations\AiMigration;
 use Qiick\AiConversations\Models\ConversationContext;
+use Qiick\AiConversations\Services\ConversationConfigurationService;
 
 return new class extends AiMigration
 {
@@ -14,7 +15,7 @@ return new class extends AiMigration
     {
         $schema = Schema::connection($this->getConnection() ?? DB::getDefaultConnection());
         $conversationsTable = config()->string('ai.conversations.tables.conversations', 'agent_conversations');
-        $organisationsTable = config('ai-conversations.organisations_table');
+        $organisationsTable = app(ConversationConfigurationService::class)->organisationsTable();
 
         $schema->create(ConversationContext::TABLE, function (Blueprint $table) use ($conversationsTable, $organisationsTable): void {
             $table->id();
@@ -22,14 +23,15 @@ return new class extends AiMigration
             $table->string('conversation_id', 36)->unique();
             $table->foreign('conversation_id')->references('id')->on($conversationsTable)->cascadeOnDelete();
 
-            if (is_string($organisationsTable)) {
-                $table->foreignUuid('organisation_id')->index()->constrained($organisationsTable)->restrictOnDelete();
+            if ($organisationsTable !== null) {
+                $table->foreignUuid('organisation_id')->constrained($organisationsTable)->restrictOnDelete();
             } else {
-                $table->uuid('organisation_id')->index();
+                $table->uuid('organisation_id');
             }
 
+            $table->index(['organisation_id', 'conversation_id'], ConversationContext::ORGANISATION_INDEX);
             $table->json('metadata');
-            $table->unsignedSmallInteger('schema_version')->default(1);
+            $table->unsignedSmallInteger('schema_version')->default(ConversationContext::SCHEMA_VERSION);
             $table->dateTime('created_at');
             $table->dateTime('updated_at');
         });

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\AiConversations\Tests\Support;
 
+use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Laravel\Ai\AiServiceProvider;
@@ -35,6 +36,7 @@ abstract class PackageTestCase extends TestCase
     {
         $config = $app['config'];
         $config->set('cache.default', 'array');
+        $config->set('ai-conversations.participant_type', User::class);
         $connection = getenv('GITHUB_ACTIONS') === 'true' ? getenv('DB_CONNECTION') : false;
 
         if ($connection === false || $connection === 'sqlite') {

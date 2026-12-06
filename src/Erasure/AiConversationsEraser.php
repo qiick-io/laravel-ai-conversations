@@ -5,16 +5,15 @@ declare(strict_types=1);
 namespace Qiick\AiConversations\Erasure;
 
 use Illuminate\Contracts\Events\Dispatcher;
-use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Laravel\Ai\Models\Conversation;
 use Laravel\Ai\Models\ConversationMessage;
 use Qiick\AiConversations\Events\SubjectErasedEvent;
 use Qiick\AiConversations\Models\ConversationContext;
-use Qiick\AiConversations\Services\ConversationAccessService;
+use Qiick\AiConversations\Services\ConversationAuditService;
 use Qiick\AiConversations\Services\ConversationLifecycleService;
+use Qiick\AiConversations\Services\ConversationSubjectService;
 use RuntimeException;
 use SensitiveParameter;
 
@@ -26,8 +25,9 @@ final readonly class AiConversationsEraser
     public const string ANONYMISE = 'anonymise';
 
     public function __construct(
-        private ConversationAccessService $access,
+        private ConversationSubjectService $subject,
         private ConversationLifecycleService $lifecycle,
+        private ConversationAuditService $audit,
         private Dispatcher $events,
     ) {}
 
@@ -47,26 +47,20 @@ final readonly class AiConversationsEraser
         #[SensitiveParameter] ?string $organisationId = null,
         bool $dryRun = false,
     ): ErasureReport {
-        $this->validate($userId, $userPublicId, $mode, $publicIds, $identifiers, $organisationId);
+        $this->validate($mode, $identifiers);
+        $this->subject->validate($userId, $userPublicId, $publicIds, $organisationId);
+        $conversations = $this->subject->conversations($userId, $organisationId);
+        $messages = $this->subject->messages($userId, $organisationId);
         $connection = $this->lifecycle->connection();
-        $configuredType = config()->string('ai-conversations.participant_type');
-        $alias = array_search($configuredType, Relation::morphMap(), true);
-        $participantType = $alias === false ? $configuredType : (string) $alias;
 
         try {
-            return $connection->transaction(function () use ($connection, $userId, $participantType, $mode, $organisationId, $dryRun): ErasureReport {
-                $conversations = $this->access->ownedBy($participantType, $userId);
+            return $connection->transaction(function () use ($connection, $conversations, $messages, $mode, $dryRun): ErasureReport {
+                $counts = $this->lifecycle->remove(clone $conversations, isDryRun: $dryRun);
 
-                if ($organisationId !== null) {
-                    $conversations->whereIn('id', $this->access->organisationConversationIds(strtolower($organisationId)));
-                }
-
-                $counts = $this->lifecycle->remove($conversations, isDryRun: $dryRun);
-
-                if ($organisationId === null) {
-                    $orphans = $this->lifecycle->orphanMessages()->where('participant_type', $participantType)->where('participant_id', $userId);
-                    $counts['messages'] += $dryRun ? $orphans->count() : $orphans->toBase()->delete();
-                }
+                // A dry run already counted all messages under subject-owned parents.
+                $counts['messages'] += $dryRun
+                    ? $messages->whereNotIn('conversation_id', $conversations->select('id'))->count()
+                    : $messages->toBase()->delete();
 
                 $report = new ErasureReport('qiick/laravel-ai-conversations', $mode, $dryRun, [
                     (new Conversation)->getTable() => $this->counts($counts['conversations']),
@@ -75,38 +69,28 @@ final readonly class AiConversationsEraser
                 ]);
 
                 if (! $dryRun) {
-                    $connection->afterCommit(fn () => $this->events->dispatch(new SubjectErasedEvent($report)));
+                    $this->audit->afterCommit($connection, 'dispatch the subject erasure event', fn () => $this->events->dispatch(new SubjectErasedEvent($report)));
+                    $this->lifecycle->forgetArtifacts($counts['artifacts']);
                 }
 
                 return $report;
             });
-        } catch (QueryException) {
-            throw new RuntimeException('Could not erase AI conversations.');
+        } catch (QueryException $exception) {
+            // QueryException includes bindings, which can include a subject identifier.
+            $failure = new RuntimeException('Could not erase AI conversations (SQLSTATE '.$exception->getCode().').');
+            report($failure);
+
+            throw $failure;
         }
     }
 
     /**
-     * @param  list<mixed>  $publicIds
      * @param  list<mixed>  $identifiers
      */
-    private function validate(string $userId, string $userPublicId, string $mode, array $publicIds, array $identifiers, ?string $organisationId): void
+    private function validate(string $mode, array $identifiers): void
     {
         if (! in_array($mode, [self::DELETE, self::ANONYMISE], true)) {
             throw new InvalidArgumentException('The erasure mode must be delete or anonymise.');
-        }
-
-        if (! ctype_digit($userId)) {
-            throw new InvalidArgumentException('The subject key must be numeric.');
-        }
-
-        foreach ([$userPublicId, ...$publicIds] as $publicId) {
-            if (! is_string($publicId) || ! Str::isUuid($publicId)) {
-                throw new InvalidArgumentException('Every public ID must be a UUID.');
-            }
-        }
-
-        if ($organisationId !== null && ! Str::isUuid($organisationId)) {
-            throw new InvalidArgumentException('The organisation ID must be a UUID.');
         }
 
         foreach ($identifiers as $identifier) {

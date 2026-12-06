@@ -6,31 +6,33 @@ namespace Qiick\AiConversations\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Collection;
+use InvalidArgumentException;
 use Laravel\Ai\Models\Conversation;
+use Qiick\AiConversations\Enums\ConversationActionEnum;
+use Qiick\AiConversations\Services\ConversationConfigurationService;
 use Qiick\AiConversations\Services\ConversationLifecycleService;
 
 /** @internal */
 final class PruneConversationsCommand extends Command
 {
-    protected $signature = 'ai-conversations:prune {--dry-run : Count expired histories without deleting them}';
+    protected $signature = 'ai-conversations:prune-conversations {--dry-run : Count expired histories without deleting them}';
 
     protected $description = 'Prune expired AI conversations and legacy orphan messages';
 
-    public function handle(ConversationLifecycleService $lifecycle): int
+    public function handle(ConversationLifecycleService $lifecycle, ConversationConfigurationService $configuration): int
     {
-        $configuredDays = config('ai-conversations.retention_days');
+        try {
+            $days = $configuration->retentionDays();
+        } catch (InvalidArgumentException $exception) {
+            $this->error($exception->getMessage());
 
-        if ($configuredDays === null) {
+            return self::FAILURE;
+        }
+
+        if ($days === null) {
             $this->info('Conversation retention is disabled.');
 
             return self::SUCCESS;
-        }
-
-        if ((! is_int($configuredDays) && ! is_string($configuredDays))
-            || ($days = filter_var($configuredDays, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) === false) {
-            $this->error('Set AI_CONVERSATIONS_RETENTION_DAYS to a positive integer or null.');
-
-            return self::FAILURE;
         }
 
         $isDryRun = $this->option('dry-run') === true;
@@ -42,7 +44,7 @@ final class PruneConversationsCommand extends Command
 
     private function prune(ConversationLifecycleService $lifecycle, int $retentionDays, bool $isDryRun): int
     {
-        $cutoff = now()->subDays($retentionDays);
+        $cutoff = now('UTC')->subDays($retentionDays);
         $expired = Conversation::query()->useWritePdo()->where('updated_at', '<', $cutoff);
         $orphanMessages = $lifecycle->orphanMessages()->where('updated_at', '<', $cutoff);
 
@@ -51,12 +53,12 @@ final class PruneConversationsCommand extends Command
         }
 
         $deleted = 0;
-        $expired->select('id')->chunkById(250, function (Collection $conversations) use ($lifecycle, $expired, &$deleted): void {
+        $expired->select('id')->chunkById(ConversationLifecycleService::BATCH_SIZE, function (Collection $conversations) use ($lifecycle, $expired, &$deleted): void {
             $deleted += $lifecycle->connection()->transaction(
-                fn (): int => $lifecycle->remove((clone $expired)->whereKey($conversations->modelKeys()), 'pruned')['conversations'],
+                fn (): int => $lifecycle->removeAndNotify((clone $expired)->whereKey($conversations->modelKeys()), ConversationActionEnum::Pruned),
             );
         });
-        $orphanMessages->select('id')->chunkById(250, function (Collection $messages) use ($orphanMessages, &$deleted): void {
+        $orphanMessages->select('id')->chunkById(ConversationLifecycleService::BATCH_SIZE, function (Collection $messages) use ($orphanMessages, &$deleted): void {
             $deleted += (clone $orphanMessages)->whereKey($messages->modelKeys())->toBase()->delete();
         });
 

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Qiick\AiConversations\Contracts;
 
-/** @api Removes host-managed artifacts keyed by the SDK conversation ID after a deletion commits. */
+use Qiick\AiConversations\Data\ConversationArtifactData;
+
+/** @api Removes host-managed artifacts after the conversation deletion commits. */
 interface ConversationArtifactEraserContract
 {
-    /** @param list<string> $conversationIds */
-    public function forget(array $conversationIds): void;
+    /** @param list<ConversationArtifactData> $conversations */
+    public function forget(array $conversations): void;
 }

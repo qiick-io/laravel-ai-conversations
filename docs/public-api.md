@@ -1,15 +1,20 @@
 # Public API
 
-The following symbols and configuration keys are public in 0.1.x. A pre-1.0 minor may change them with an entry in UPGRADING.md.
+The following symbols and configuration keys define the 1.x contract from the first 1.0 release candidate. Pre-release changes are listed in [UPGRADING.md](../UPGRADING.md).
 
 - `Qiick\AiConversations\Contracts\ConversationArtifactEraserContract` (interface)
 - `Qiick\AiConversations\Contracts\ConversationPolicyContract` (interface)
 - `Qiick\AiConversations\Data\ConversationActorData` (class)
+- `Qiick\AiConversations\Data\ConversationArtifactData` (class)
+- `Qiick\AiConversations\Enums\ConversationActionEnum` (enum)
+- `Qiick\AiConversations\Enums\ConversationOperationEnum` (enum)
+- `Qiick\AiConversations\Enums\ConversationStatusEnum` (enum)
 - `Qiick\AiConversations\Erasure\AiConversationsEraser` (class)
 - `Qiick\AiConversations\Erasure\ErasureReport` (class)
 - `Qiick\AiConversations\Events\ConversationChangedEvent` (class)
 - `Qiick\AiConversations\Events\SubjectErasedEvent` (class)
-- `Qiick\AiConversations\Export\ConversationExporterService` (class)
+- `Qiick\AiConversations\Exceptions\ConversationTurnConflictException` (class)
+- `Qiick\AiConversations\Export\AiConversationsExporter` (class)
 - `Qiick\AiConversations\Laravel\AiConversationsServiceProvider` (class)
 - `Qiick\AiConversations\Models\ConversationContext` (class)
 - `Qiick\AiConversations\Policies\AccessConversationPolicy` (class)
@@ -24,19 +29,53 @@ The following symbols and configuration keys are public in 0.1.x. A pre-1.0 mino
 | --- | --- | --- |
 | ai-conversations.migrations_load | true | Loads the context migration. Reads AI_CONVERSATIONS_MIGRATIONS_LOAD. |
 | ai-conversations.organisations_table | null | Optional UUID-keyed organisation table on the SDK connection when the migration runs. |
-| ai-conversations.participant_type | App\\Models\\User | Subject class or morph alias used by the eraser. |
-| ai-conversations.retention_days | null | Positive integer for maximum inactivity in days. Reads AI_CONVERSATIONS_RETENTION_DAYS. |
-| ai-conversations.schedule_prune | true | Schedule pruning daily when retention is configured. |
+| ai-conversations.participant_type | App\\Models\\User | Existing participant class or registered morph alias used by export and erasure. |
+| ai-conversations.retention.days | 365 | Inactivity in days. Accepts a positive integer or null to disable pruning. Reads AI_CONVERSATIONS_RETENTION_DAYS. |
+| ai-conversations.retention.schedule | true | Schedules daily pruning when retention is enabled. |
+| ai-conversations.lock.store | null | Laravel cache store name supporting atomic locks. Null uses the default store. |
 
-The vendor:publish tags are ai-conversations-config and ai-conversations-migrations. The migration and all operations use ai.conversations.connection and the SDK's configured table names.
+The `vendor:publish` tags are `ai-conversations-config` and `ai-conversations-migrations`. The migration and operations use `ai.conversations.connection` and the SDK's configured table names. Invalid configuration reports the full key at boot. Run `ai-conversations:check` after applying migrations.
 
 ## Access, turns and lifecycle
 
-A policy returns the current verified actor or null. The service checks that the morph type, participant key and organisation match a stored context. A legacy conversation without one is unavailable. Use find($participant, $publicOrSdkId) to resolve either ID into the SDK's model and visibleTo($participant) to build scoped lists. The SDK's own store methods continue to take SDK IDs. lockActor() runs inside a write transaction and must recheck the account and membership, sharing the host's deactivation lock.
+A policy returns a verified `ConversationActorData` or null. Its participant key must be numeric, and the organisation ID must be a lowercase UUID. Establish the verified scope using that immutable ID. The default `AccessConversationPolicy` accepts verified Access web actors backed by an active user principal for that organisation.
 
-ConversationTurnService::run($participant, $sdkId, $leaseSeconds, $turn) executes the callback for an active owner. A conflicting turn returns HTTP 409. It releases the lock on success and failure. A new conversation uses a null ID. wrapStream() keeps the lease while a lazy SDK stream is consumed. ConversationLifecycleService::deleteSelected() deletes only visible histories. ai-conversations:prune deletes inactive histories and aged legacy orphan messages in batches and supports --dry-run. Retention uses the SDK's updated_at.
+`ConversationAccessService` exposes `actor()`, `authorizeActor()`, `find($participant, $publicOrSdkId)` and `visibleTo($participant)`. These methods require the verified morph type, participant key and organisation to match the stored context. Group any additional OR filters within a nested `where()` on the returned builder. Pass the resolved SDK ID to the SDK.
 
-ConversationChangedEvent fires after commit for creation, assistant turns, user deletion, and pruning. It carries the action, outcome and the public conversation and organisation UUIDs. The same fields, outcome and surface are logged. Applications can consume the event in a dedicated audit sink. SubjectErasedEvent contains only the aggregate ErasureReport.
+`lockActor()` runs inside a write transaction and receives the operation and the verified conversation public ID, or null for creation. Recheck account activation and membership under the same locks the host uses for deactivation. The default Access adapter locks the user row first and the matching Access user principal second, on the SDK connection. The owner and organisation determine read scope throughout 1.x. Hosts can restrict writes by operation or public conversation ID.
+
+A host adapter can delegate account and principal locking to Access before checking product-specific write permissions. Bind the adapter to `ConversationPolicyContract::class` in the host provider.
+
+```php
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Gate;
+use Qiick\AiConversations\Contracts\ConversationPolicyContract;
+use Qiick\AiConversations\Data\ConversationActorData;
+use Qiick\AiConversations\Enums\ConversationOperationEnum;
+use Qiick\AiConversations\Policies\AccessConversationPolicy;
+
+final readonly class HostConversationPolicy implements ConversationPolicyContract
+{
+    public function __construct(private AccessConversationPolicy $access) {}
+
+    public function actor(): ?ConversationActorData
+    {
+        return $this->access->actor();
+    }
+
+    public function lockActor(ConversationActorData $actor, ConversationOperationEnum $operation, ?string $conversationPublicId = null): void
+    {
+        $this->access->lockActor($actor, $operation, $conversationPublicId);
+
+        if ($operation === ConversationOperationEnum::Approve
+            && ! Gate::allows('approve-assistant-tools', $conversationPublicId)) {
+            throw new AuthorizationException('Tool approval is unavailable.');
+        }
+    }
+}
+```
+
+`ConversationTurnService::run($participant, $sdkId, $leaseSeconds, $turn)` holds the lease through provider calls, tools and persistence. Use a null SDK ID for a new conversation and `wrapStream()` for a lazy stream. A competing turn throws `ConversationTurnConflictException`, which renders as HTTP 409. The store must support atomic locks and share the same lock namespace across all web and queue workers. Size the lease longer than the longest allowed complete turn, including provider, tool and persistence timeouts. Set job and request timeouts below the lease.
 
 To resume a conversation, resolve its public ID in the verified user's scope
 before passing the SDK ID to the agent. Run the entire prompt and persistence
@@ -58,12 +97,44 @@ $response = app(ConversationTurnService::class)->run(
 );
 ```
 
+For a queue handler, serialize the actor's public ID, the organisation UUID and the conversation public ID. Reload the user and organisation in the handler and authorize it to reconstruct the verified scope. With Access, use a scoped frame around the lookup and turn. Resolve the prompt or other work item inside that scope.
+
+```php
+$accessContext = app(\Qiick\Access\Laravel\AccessContext::class);
+$teams = app(\Qiick\Access\Contracts\TeamContextContract::class);
+$previousTeam = $teams->currentId();
+$teams->switchTo($organisationId);
+$accessContext->push(new \Qiick\Access\Data\ActorContextData(\Qiick\Access\Enums\ActorKindEnum::WebSession, $verifiedParticipant));
+
+try {
+    $conversation = $conversationAccess->find($verifiedParticipant, $conversationPublicId);
+    abort_if($conversation === null, 404);
+
+    $turns->run($verifiedParticipant, $conversation->id, $leaseSeconds, $runVerifiedTurn);
+} finally {
+    $accessContext->pop();
+    $teams->switchTo($previousTeam);
+}
+```
+
+`ConversationLifecycleService` exposes `deleteSelected($participant, $ids)` and `deleteForOrganisation($organisationId)`. The host authorizes organisation offboarding and stops and drains writes before calling `deleteForOrganisation()`. Call it before deleting the organisation row so SDK message rows and host artifact references are handled. For a permanent user deletion, deactivate first, run the product's erasure orchestrator, then delete the account.
+
+`ai-conversations:prune-conversations` deletes histories idle beyond their UTC SDK `updated_at` and aged orphan messages. Use `--dry-run` to preview counts.
+
+### Lifecycle audit
+
+`ConversationChangedEvent` fires after commit for actions `created`, `deleted`, `pruned`, `turn` and `approval`. It carries the action and status enums, `conversationPublicId` and `organisationId`. Approval events identify a persisted decision without exposing tool arguments or results. Status values are `succeeded`, `completed`, `paused` and `failed`. `SubjectErasedEvent` contains the aggregate `ErasureReport`.
+
+The corresponding `ai.conversation.<action>` log uses `package`, `request_id` (when available in Laravel Context), `surface`, `status`, `public_id` and `organisation_id`. Package audit callbacks are registered before host artifact cleanup. Exceptions raised by audit or cleanup callbacks are reported without host exception text and leave the committed result intact.
+
 ## Personal-data requests
 
-ConversationExporterService::export($participant) returns an F37 store map with basis and rows. User messages are provided. Assistant replies, conversation titles and context records are observed. A host can provide an explicit projection of safe context metadata. Authenticate and authorize the request in the host before exporting.
+`AiConversationsExporter::export($userId, $userPublicId, $publicIds = [], $organisationId = null)` returns a JSON-encodable map using the same store names as erasure. Each store has `basis` and `rows`. User messages have row basis `provided`. Assistant messages, conversation titles and context records use `observed`. UTC dates are RFC 3339 strings or null. Authorize the request in the host before exporting. A user model instance is unnecessary.
 
-AiConversationsEraser::erase() takes the fleet subject arguments and returns a report with toArray() and changed(). Both modes remove whole histories because free text may still identify the person. A global erasure includes legacy history and participant-owned orphan messages. An organisation-scoped erasure includes only histories attributed to that organisation. Dry-run returns the expected counts and emits no event. The host must deactivate the subject before calling a real erasure and serialize that step with new writes. A host may bind ConversationArtifactEraserContract to clean its conversation-keyed cache or schedule artifact cleanup after each committed deletion. Cleanup must be idempotent and use the host's durable retry mechanism for remote storage.
+`AiConversationsEraser::erase()` takes the fleet subject arguments and returns a report with `toArray()` and `changed()`. Both modes remove whole owned histories because free text can still identify the subject after unlinking. Export and erasure also include messages attributed to the subject in other histories. Export omits the foreign parent identifiers. A global request includes unattributed legacy histories and subject-owned orphan messages. An organisation-scoped request selects records positively attributed by context to that organisation. Dry-run returns the expected counts without writes or events. The host deactivates the subject before a real run and serializes that step with new writes.
+
+Bind `ConversationArtifactEraserContract` to clean conversation-keyed host artifacts. The hook receives batches of `ConversationArtifactData` after commit, including the SDK ID, public ID and organisation ID. Legacy histories can have null public and organisation IDs. Make cleanup idempotent and use the host's durable retry mechanism for remote storage. Hosts also provide subject-access data outside the safe package export, as described in the [privacy inventory](dependencies.md#export-and-erasure).
 
 ## Deprecation policy
 
-Before 1.0, a minor may change a public contract with upgrade notes. After 1.0, deprecations announce a replacement and stay until the next major version.
+After the 1.0 contract freezes, deprecations announce a replacement and remain available until the next major version. Adding a method to an application-implemented `*Contract` is a breaking change and requires a major version. Package classes and methods marked `@internal` are outside the public contract.

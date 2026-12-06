@@ -7,15 +7,20 @@ namespace Qiick\AiConversations\Laravel;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use InvalidArgumentException;
 use Laravel\Ai\Contracts\ConversationStore;
 use Laravel\Ai\Storage\DatabaseConversationStore;
+use LogicException;
 use Qiick\AiConversations\Console\Commands\CheckConversationsCommand;
 use Qiick\AiConversations\Console\Commands\PruneConversationsCommand;
 use Qiick\AiConversations\Contracts\ConversationPolicyContract;
+use Qiick\AiConversations\Models\ConversationContext;
 use Qiick\AiConversations\Policies\AccessConversationPolicy;
 use Qiick\AiConversations\Services\ConversationAccessService;
 use Qiick\AiConversations\Services\ConversationAuditService;
-use Qiick\AiConversations\Storage\OrganisationConversationStoreService;
+use Qiick\AiConversations\Services\ConversationConfigurationService;
+use Qiick\AiConversations\Storage\OrganisationConversationStore;
+use Qiick\AiConversations\Storage\UtcDatabaseConversationStore;
 
 /** @api Registers the database-backed SDK decorator and package lifecycle. */
 final class AiConversationsServiceProvider extends ServiceProvider
@@ -24,24 +29,40 @@ final class AiConversationsServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__.'/../../config/ai-conversations.php', 'ai-conversations');
         $this->app->bindIf(ConversationPolicyContract::class, AccessConversationPolicy::class);
-        $this->app->extend(ConversationStore::class, static fn (DatabaseConversationStore $store, Application $application): ConversationStore => new OrganisationConversationStoreService(
-            $store,
-            $application->make(ConversationAccessService::class),
-            $application->make(ConversationAuditService::class),
-        ));
+        $this->app->extend(ConversationStore::class, static function (mixed $store, Application $application): ConversationStore {
+            if (! is_object($store) || $store::class !== DatabaseConversationStore::class) {
+                throw new LogicException('AI Conversations requires the stock Laravel AI SDK DatabaseConversationStore binding.');
+            }
+
+            return new OrganisationConversationStore(
+                new UtcDatabaseConversationStore((new ConversationContext)->getConnectionName()),
+                $application->make(ConversationAccessService::class),
+                $application->make(ConversationAuditService::class),
+            );
+        });
     }
 
     public function boot(): void
     {
-        if (config()->boolean('ai-conversations.migrations_load')) {
+        $configuration = $this->app->make(ConversationConfigurationService::class);
+        $this->app->booted(static function () use ($configuration): void {
+            // Host providers may register morph aliases in boot().
+            $errors = $configuration->errors();
+
+            if ($errors !== []) {
+                throw new InvalidArgumentException(implode(' ', $errors));
+            }
+        });
+
+        if ($configuration->shouldLoadMigrations()) {
             $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
         }
 
         if ($this->app->runningInConsole()) {
             $this->commands([CheckConversationsCommand::class, PruneConversationsCommand::class]);
-            $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {
-                if (config()->boolean('ai-conversations.schedule_prune') && config('ai-conversations.retention_days') !== null) {
-                    $schedule->command('ai-conversations:prune')->daily()->onOneServer()->withoutOverlapping();
+            $this->callAfterResolving(Schedule::class, static function (Schedule $schedule) use ($configuration): void {
+                if ($configuration->shouldScheduleRetention() && $configuration->retentionDays() !== null) {
+                    $schedule->command('ai-conversations:prune-conversations')->daily()->onOneServer()->withoutOverlapping();
                 }
             });
             $this->publishes([__DIR__.'/../../config/ai-conversations.php' => config_path('ai-conversations.php')], 'ai-conversations-config');

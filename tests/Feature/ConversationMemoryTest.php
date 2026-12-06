@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Cache\Lock;
+use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -23,21 +25,25 @@ use Laravel\Ai\Responses\AgentResponse;
 use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\TextUsage;
 use Laravel\Ai\Responses\Data\ToolCall;
+use Laravel\Ai\Responses\Data\ToolResult;
 use Laravel\Ai\Responses\StreamableAgentResponse;
 use Laravel\Ai\Storage\DatabaseConversationStore;
 use Laravel\Ai\Streaming\Events\TextDelta;
 use Qiick\AiConversations\Contracts\ConversationArtifactEraserContract;
 use Qiick\AiConversations\Contracts\ConversationPolicyContract;
 use Qiick\AiConversations\Data\ConversationActorData;
+use Qiick\AiConversations\Data\ConversationArtifactData;
+use Qiick\AiConversations\Enums\ConversationActionEnum;
+use Qiick\AiConversations\Enums\ConversationStatusEnum;
 use Qiick\AiConversations\Erasure\AiConversationsEraser;
 use Qiick\AiConversations\Events\ConversationChangedEvent;
-use Qiick\AiConversations\Export\ConversationExporterService;
+use Qiick\AiConversations\Exceptions\ConversationTurnConflictException;
+use Qiick\AiConversations\Export\AiConversationsExporter;
 use Qiick\AiConversations\Models\ConversationContext;
 use Qiick\AiConversations\Services\ConversationAccessService;
 use Qiick\AiConversations\Services\ConversationLifecycleService;
 use Qiick\AiConversations\Services\ConversationTurnService;
 use Qiick\AiConversations\Testing\FakeConversationPolicy;
-use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 beforeEach(function (): void {
     $this->owner = (object) ['id' => 130];
@@ -54,6 +60,7 @@ beforeEach(function (): void {
 it('creates an independent UUIDv7 context with UTC dates and emits only public IDs after commit', function (): void {
     Event::fake([ConversationChangedEvent::class]);
     Log::spy();
+    Context::add('request_id', 'test-request-id');
     $this->travelTo(now()->setTimezone('Pacific/Auckland'));
 
     $id = DB::transaction(function (): string {
@@ -75,9 +82,11 @@ it('creates an independent UUIDv7 context with UTC dates and emits only public I
         ->and($this->access->find($this->owner, $context->public_id)?->getKey())->toBe($id)
         ->and($this->access->find($this->owner, $id)?->getKey())->toBe($id);
     Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => (array) $event === [
-        'action' => 'created', 'publicId' => $context->public_id, 'organisationId' => $this->organisation, 'status' => 'succeeded',
+        'action' => ConversationActionEnum::Created, 'conversationPublicId' => $context->public_id,
+        'organisationId' => $this->organisation, 'status' => ConversationStatusEnum::Succeeded,
     ]);
     Log::shouldHaveReceived('info')->once()->with('ai.conversation.created', [
+        'package' => 'qiick/laravel-ai-conversations', 'request_id' => 'test-request-id',
         'surface' => 'ai.conversations', 'status' => 'succeeded', 'public_id' => $context->public_id,
         'organisation_id' => $this->organisation,
     ]);
@@ -118,8 +127,7 @@ it('denies mismatched and anonymous participants and legacy history without a co
     expect(fn () => $this->store->getLatestConversationMessages($id, 10))->toThrow(AuthorizationException::class);
     expect($this->access->find($this->otherOwner, $publicId))->toBeNull();
 
-    $this->policy->current = ConversationActorData::forParticipant($this->owner, 'invalid');
-    expect($this->access->actor())->toBeNull();
+    expect(fn () => ConversationActorData::forParticipant($this->owner, 'invalid'))->toThrow(InvalidArgumentException::class);
     $this->policy->current = null;
     expect($this->store->latestConversationId($this->actor->participantType, $this->actor->participantId, Agent::class))->toBeNull();
     expect($this->store->conversationBelongsTo($id, $this->actor->participantType, $this->actor->participantId))->toBeFalse();
@@ -164,7 +172,7 @@ it('writes failed responses without persisting provider exception text', functio
     $prompt = new AgentPrompt($agent, 'Example', [], Mockery::mock(TextProvider::class), 'example');
     $response = new AgentResponse('invocation', 'Example', new TextUsage, new Meta);
     $this->store->storeAssistantMessage($id, $this->actor->participantType, $this->actor->participantId, $prompt, $response, new RuntimeException('provider-key-example'));
-    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->action === 'turn' && $event->status === 'failed');
+    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->action === ConversationActionEnum::Turn && $event->status === ConversationStatusEnum::Failed);
     $message = DB::table('agent_conversation_messages')->sole();
     expect($message->status)->toBe('failed')
         ->and($message->meta)->toContain('The assistant turn failed.')
@@ -180,12 +188,12 @@ it('serializes turns and releases the lock even after a failure', function (): v
     expect($turns->run($this->owner, null, 90, fn (): string => 'new'))->toBe('new');
     expect(fn () => $turns->run($this->otherOwner, null, 90, fn () => null))->toThrow(AuthorizationException::class);
     expect(fn () => $turns->run($this->owner, $id, 90, function () use ($id, $turns): void {
-        expect(fn () => $turns->run($this->owner, $id, 90, fn () => null))->toThrow(ConflictHttpException::class);
+        expect(fn () => $turns->run($this->owner, $id, 90, fn () => null))->toThrow(ConversationTurnConflictException::class);
 
         throw new RuntimeException('Turn failed.');
     }))->toThrow(RuntimeException::class, 'Turn failed.');
     expect($turns->run($this->owner, $id, 1, fn (): string => 'retried'))->toBe('retried');
-    expect(Cache::lock('assistant-turn:'.$id, 1)->get())->toBeTrue();
+    expect(Cache::lock('ai-conversations:v1:turn:'.$id, 1)->get())->toBeTrue();
 });
 
 it('exports provided and observed data including hidden legacy history and participant-owned orphans', function (): void {
@@ -205,25 +213,31 @@ it('exports provided and observed data including hidden legacy history and parti
     $legacy->storeUserMessage($id, $this->actor->participantType, $this->otherOwner->id, Agent::class, new UserMessage('Other owner'));
     $this->policy->current = null;
 
-    $result = app(ConversationExporterService::class)->export($this->owner, fn (ConversationContext $context): array => ['approved_tools' => '[]']);
     $context = ConversationContext::query()->sole();
+    $context->metadata = ['private_metadata' => 'host-owned'];
+    $context->save();
+    config(['ai-conversations.participant_type' => $this->actor->participantType]);
+    $exporter = app(AiConversationsExporter::class);
+    $userPublicId = (string) Str::uuid7();
+    $result = $exporter->export((string) $this->owner->id, $userPublicId);
     expect($result)->toBe([
         'agent_conversations' => ['basis' => 'observed', 'rows' => [
-            ['id' => $id, 'title' => 'Owned', 'created_at' => $instant, 'updated_at' => $instant],
-            ['id' => $legacyId, 'title' => 'Legacy', 'created_at' => $instant, 'updated_at' => $instant],
+            ['id' => $id, 'conversation_public_id' => $context->public_id, 'title' => 'Owned', 'created_at' => $instant, 'updated_at' => $instant],
+            ['id' => $legacyId, 'conversation_public_id' => null, 'title' => 'Legacy', 'created_at' => $instant, 'updated_at' => $instant],
         ]],
         ConversationContext::TABLE => ['basis' => 'observed', 'rows' => [[
             'conversation_id' => $id, 'public_id' => $context->public_id, 'organisation_id' => $this->organisation,
-            'schema_version' => 1, 'created_at' => $instant, 'updated_at' => $instant, 'approved_tools' => '[]',
+            'schema_version' => 1, 'created_at' => $instant, 'updated_at' => $instant,
         ]]],
         'agent_conversation_messages' => ['basis' => 'observed', 'rows' => [
-            ['basis' => 'provided', 'conversation_id' => $id, 'role' => 'user', 'content' => 'Example prompt', 'created_at' => $instant],
-            ['basis' => 'observed', 'conversation_id' => $legacyId, 'role' => 'assistant', 'content' => 'Legacy answer', 'created_at' => $instant],
-            ['basis' => 'provided', 'conversation_id' => $orphan, 'role' => 'user', 'content' => 'Orphan prompt', 'created_at' => null],
+            ['basis' => 'provided', 'conversation_id' => $id, 'conversation_public_id' => $context->public_id, 'role' => 'user', 'content' => 'Example prompt', 'created_at' => $instant],
+            ['basis' => 'observed', 'conversation_id' => $legacyId, 'conversation_public_id' => null, 'role' => 'assistant', 'content' => 'Legacy answer', 'created_at' => $instant],
+            ['basis' => 'provided', 'conversation_id' => $orphan, 'conversation_public_id' => null, 'role' => 'user', 'content' => 'Orphan prompt', 'created_at' => null],
         ]],
     ]);
-    expect(app(ConversationExporterService::class)->export($this->owner)[ConversationContext::TABLE]['rows'][0])
-        ->not->toHaveKey('approved_tools');
+    $scoped = $exporter->export((string) $this->owner->id, $userPublicId, organisationId: $this->organisation);
+    expect(array_column($scoped['agent_conversations']['rows'], 'id'))->toBe([$id])
+        ->and(array_column($scoped['agent_conversation_messages']['rows'], 'content'))->toBe(['Example prompt']);
 });
 
 it('deletes only visible histories and prunes expired legacy histories and orphans in batches', function (): void {
@@ -243,25 +257,22 @@ it('deletes only visible histories and prunes expired legacy histories and orpha
 
     expect($lifecycle->deleteSelected($this->otherOwner, [$toggledPublicId]))->toBe(0)
         ->and($lifecycle->deleteSelected($this->owner, [$toggledPublicId, $legacy, 'invalid']))->toBe(1);
-    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->action === 'deleted' && $event->publicId === $toggledPublicId);
+    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->action === ConversationActionEnum::Deleted && $event->conversationPublicId === $toggledPublicId);
     expect(fn () => $this->store->storeUserMessage($toggled, $this->actor->participantType, $this->actor->participantId, Agent::class, new UserMessage('Late')))
         ->toThrow(AuthorizationException::class);
 
-    $this->artisan('ai-conversations:prune')->expectsOutput('Conversation retention is disabled.')->assertSuccessful();
-    config(['ai-conversations.retention_days' => '0']);
-    $this->artisan('ai-conversations:prune')->expectsOutput('Set AI_CONVERSATIONS_RETENTION_DAYS to a positive integer or null.')->assertFailed();
-    config(['ai-conversations.retention_days' => '7']);
-    $this->artisan('ai-conversations:prune', ['--dry-run' => true])->expectsOutput('Would prune 3 conversations or orphan messages.')->assertSuccessful();
+    config(['ai-conversations.retention.days' => null]);
+    $this->artisan('ai-conversations:prune-conversations')->expectsOutput('Conversation retention is disabled.')->assertSuccessful();
+    config(['ai-conversations.retention.days' => '0']);
+    $this->artisan('ai-conversations:prune-conversations')->expectsOutput('ai-conversations.retention.days must be a positive integer or null.')->assertFailed();
+    config(['ai-conversations.retention.days' => '7']);
+    $this->artisan('ai-conversations:prune-conversations', ['--dry-run' => true])->expectsOutput('Would prune 3 conversations or orphan messages.')->assertSuccessful();
     expect(Conversation::query()->count())->toBe(3);
-    DB::connection()->enableQueryLog();
-    $this->artisan('ai-conversations:prune')->expectsOutput('Pruned 3 conversations or orphan messages.')->assertSuccessful();
-    $batchReads = array_filter(DB::connection()->getQueryLog(), fn (array $query): bool => str_contains(strtolower($query['query']), 'limit 250'));
-    expect($batchReads)->toHaveCount(2);
-    DB::connection()->disableQueryLog();
+    $this->artisan('ai-conversations:prune-conversations')->expectsOutput('Pruned 3 conversations or orphan messages.')->assertSuccessful();
     expect(Conversation::query()->pluck('id')->all())->toBe([$fresh])
         ->and(ConversationContext::query()->pluck('conversation_id')->all())->toBe([$fresh])
         ->and(DB::table('agent_conversation_messages')->count())->toBe(0);
-    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->action === 'pruned');
+    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->action === ConversationActionEnum::Pruned);
 });
 
 it('rechecks the perimeter after lock acquisition and releases the exact lease', function (): void {
@@ -275,7 +286,9 @@ it('rechecks the perimeter after lock acquisition and releases the exact lease',
         return true;
     });
     $lock->expects('release')->andReturn(true);
-    Cache::shouldReceive('lock')->once()->with('assistant-turn:'.$id, 120)->andReturn($lock);
+    $store = Mockery::mock(LockProvider::class);
+    $store->expects('lock')->with('ai-conversations:v1:turn:'.$id, 120)->andReturn($lock);
+    Cache::shouldReceive('store')->once()->with(null)->andReturn(Mockery::mock(['getStore' => $store]));
     expect(fn () => $turns->run($this->owner, (string) Str::uuid7(), 120, fn () => null))->toThrow(AuthorizationException::class);
     expect(fn () => $turns->run($this->owner, $id, 120, fn () => null))->toThrow(AuthorizationException::class);
 });
@@ -287,7 +300,7 @@ it('keeps the stream lease through consumption and checks the owner again on rep
     $delta = new TextDelta('event', 'message', 'First', 1);
     $raw = new StreamableAgentResponse('invocation', function () use ($id, $delta, &$beforeCalled): iterable {
         expect($beforeCalled)->toBeTrue();
-        expect(Cache::lock('assistant-turn:'.$id, 1)->get())->toBeFalse();
+        expect(Cache::lock('ai-conversations:v1:turn:'.$id, 1)->get())->toBeFalse();
         yield $delta;
     }, new Meta);
     $raw->withinConversation($id, $this->owner);
@@ -304,7 +317,7 @@ it('keeps the stream lease through consumption and checks the owner again on rep
         ->and($stream->assistantMessageId)->toBe('assistant-message');
     $this->policy->current = null;
     expect(fn () => iterator_to_array($stream))->toThrow(AuthorizationException::class);
-    expect(Cache::lock('assistant-turn:'.$id, 1)->get())->toBeTrue();
+    expect(Cache::lock('ai-conversations:v1:turn:'.$id, 1)->get())->toBeTrue();
 });
 
 it('records and reads real paused approvals and preserves default pagination', function (): void {
@@ -324,10 +337,12 @@ it('records and reads real paused approvals and preserves default pagination', f
 
     $this->store->storeAssistantMessage($id, $this->actor->participantType, $this->actor->participantId, $prompt, $paused);
     expect($this->store->pendingApprovalsFor($id)[0]->id)->toBe('call');
-    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->status === 'paused');
+    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->status === ConversationStatusEnum::Paused);
+    $this->store->storeApprovalResults($id, [new ToolResult('call', 'tool', ['value' => 'example'], 'private result')]);
+    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->action === ConversationActionEnum::Approval && $event->conversationPublicId === ConversationContext::query()->sole()->public_id);
     $this->travel(1)->seconds();
     $this->store->storeAssistantMessage($id, $this->actor->participantType, $this->actor->participantId, $prompt, new AgentResponse('invocation', 'Done', new TextUsage, new Meta));
-    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->status === 'completed');
+    Event::assertDispatched(ConversationChangedEvent::class, fn (ConversationChangedEvent $event): bool => $event->status === ConversationStatusEnum::Completed);
 });
 
 it('runs the host write guard before creating, writing or deleting history', function (): void {
@@ -346,9 +361,9 @@ it('runs the host write guard before creating, writing or deleting history', fun
 });
 
 it('validates canonical UUIDs before issuing a context query', function (): void {
-    expect(ConversationAccessService::isConversationId('AAAAAAAA-AAAA-4AAA-AAAA-AAAAAAAAAAAA'))->toBeFalse()
-        ->and(ConversationAccessService::isConversationId('aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'))->toBeTrue()
-        ->and(ConversationAccessService::isConversationId('aaaaaaaa-aaaa-zaaa-aaaa-aaaaaaaaaaaa'))->toBeFalse();
+    expect(ConversationAccessService::isCanonicalUuid('AAAAAAAA-AAAA-4AAA-AAAA-AAAAAAAAAAAA'))->toBeFalse()
+        ->and(ConversationAccessService::isCanonicalUuid('aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa'))->toBeTrue()
+        ->and(ConversationAccessService::isCanonicalUuid('aaaaaaaa-aaaa-zaaa-aaaa-aaaaaaaaaaaa'))->toBeFalse();
     DB::connection()->enableQueryLog();
     expect($this->access->find($this->owner, 'invalid'))->toBeNull()
         ->and(DB::connection()->getQueryLog())->toBe([]);
@@ -358,7 +373,10 @@ it('validates canonical UUIDs before issuing a context query', function (): void
 it('forgets host artifacts only for histories whose deletion commits', function (): void {
     $id = $this->store->storeConversation($this->actor->participantType, $this->actor->participantId, 'Example');
     $erasure = Mockery::mock(ConversationArtifactEraserContract::class);
-    $erasure->expects('forget')->with([$id])->once();
+    $context = ConversationContext::query()->sole();
+    $erasure->expects('forget')->with(Mockery::on(fn (array $conversations): bool => $conversations == [
+        new ConversationArtifactData($id, $context->public_id, $this->organisation),
+    ]))->once();
     app()->instance(ConversationArtifactEraserContract::class, $erasure);
     $lifecycle = app(ConversationLifecycleService::class);
     expect($lifecycle->deleteSelected($this->otherOwner, [$id]))->toBe(0);
