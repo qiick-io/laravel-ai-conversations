@@ -13,6 +13,7 @@ Format: [MADR-light](https://github.com/adr/madr/blob/main/docs/madr-light/templ
 | 0003 | Context side table with public UUID | 2026-12-03 | Accepted |
 | 0004 | Turn locking and access policy in the package | 2026-12-03 | Accepted |
 | 0005 | Standard exporter and eraser | 2026-11-24 | Accepted |
+| 0006 | Ship Laravel Boost guidance in the package | 2026-12-16 | Accepted |
 
 ## Fleet decisions this package implements
 

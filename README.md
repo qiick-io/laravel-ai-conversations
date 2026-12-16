@@ -30,6 +30,8 @@ php artisan ai-conversations:check
 Run `ai-conversations:check` in the deployment pipeline after migrations. A
 successful check verifies configuration, the writer schema and the configured turn lock store.
 
+In an application with Laravel Boost, run `php artisan boost:install` and select the package when prompted to install its [guidelines](resources/boost/guidelines/core.blade.php) and [skill](resources/boost/skills/qiick-ai-conversations-resume-turn/SKILL.md).
+
 ## Using conversation memory
 1. With Laravel Access, set the verified web actor and team before calling an agent. Keep an active Access membership principal for each user in their organisation. Bind a `ConversationPolicyContract` adapter if the host uses another membership store or needs write permissions beyond ownership.
 2. Use `ConversationAccessService::visibleTo()` and `find()` for scoped lists and lookups. Pass the resolved SDK ID to the SDK and use the context's UUIDv7 in application contracts. The SDK's `HasConversations::conversations()` relation has no organisation filter.
