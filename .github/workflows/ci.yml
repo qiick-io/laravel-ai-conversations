@@ -119,7 +119,7 @@ jobs:
         database: ${{ fromJSON(needs.package-matrix.outputs.databases) }}
     services:
       database:
-        image: ${{ needs.package-matrix.outputs.run-databases == 'true' && matrix.database.image || '' }}
+        image: ${{ needs.package-matrix.outputs.run-databases == 'true' && matrix.database.image && (contains(matrix.database.image, '/') && matrix.database.image || format('mirror.gcr.io/library/{0}', matrix.database.image)) || '' }}
         env: ${{ matrix.database.environment }}
         ports:
           - ${{ matrix.database.port }}:${{ matrix.database.port }}
@@ -237,7 +237,7 @@ jobs:
     uses: qiick-io/app-ui/.github/workflows/migrations-frozen.yml@f50f81fb01f0a68dc06ddeaea87792ef4bce8c88 # develop after v0.13.0
 
   reuse:
-    uses: qiick-io/app-ui/.github/workflows/reuse.yml@fbabbac2d4504584e10ac171578a9cc4c7801ee7 # app-ui develop
+    uses: qiick-io/app-ui/.github/workflows/reuse.yml@5f6a3fc9e61119ca4d6ba02f25c17ff9f99896d4 # app-ui develop after #480
 
   nightly-failure:
     needs: [package-matrix, tests, lint, php-quality, databases, erasure, mutation, app-ui-drift, migrations-frozen]
