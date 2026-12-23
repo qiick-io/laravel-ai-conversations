@@ -60,4 +60,5 @@ Follow these rules from the first task. Read the linked topics when indicated an
 Organisation-scoped conversation memory for Laravel 12–13 and Laravel AI SDK 1.4.2 or later in the 1.x line. The development stack uses PHP 8.4–8.5, Testbench, Pest, Pint and PHPStan at level `max`. Local tests default to isolated in-memory SQLite.
 
 - Run a focused test with `composer test -- --filter=<name>`. Before pushing, run `composer validate`, `composer lint`, `composer analyse`, `composer test` and `node tests/Erasure/run.mjs`.
+- For a user-visible change, add a fragment `changelog.d/<pr-or-branch-slug>.md` (see [`changelog.d/README.md`](changelog.d/README.md)). Never add entries to `CHANGELOG.md`.
 - Read [docs/agents/laravel-ai-conversations.md](docs/agents/laravel-ai-conversations.md) before changing conversation access, queued turns, tool approvals, storage, retention, export, erasure or tests.
