@@ -106,6 +106,21 @@ it('rolls back the SDK row when context insertion fails', function (): void {
     Event::assertNotDispatched(ConversationChangedEvent::class);
 });
 
+it('keeps the visible perimeter when the caller adds an OR filter', function (): void {
+    $own = $this->store->storeConversation($this->actor->participantType, $this->actor->participantId, 'Own');
+    $this->policy->current = ConversationActorData::forParticipant($this->otherOwner, $this->organisation);
+    $foreign = $this->store->storeConversation($this->policy->current->participantType, $this->policy->current->participantId, 'Foreign');
+    $legacy = (new DatabaseConversationStore)->storeConversation($this->actor->participantType, $this->actor->participantId, 'Legacy');
+    $this->policy->current = $this->actor;
+
+    expect($this->access->visibleTo($this->owner)->where('id', $own)->orWhere('id', $foreign)->orWhere('id', $legacy)->pluck('id')->all())->toBe([$own])
+        ->and($this->access->visibleTo($this->otherOwner)->orWhere('id', $foreign)->count())->toBe(0)
+        ->and($this->access->find($this->owner, $foreign))->toBeNull();
+
+    $this->policy->current = null;
+    expect($this->access->visibleTo($this->owner)->orWhereNotNull('id')->count())->toBe(0);
+});
+
 it('denies mismatched and anonymous participants and legacy history without a context', function (): void {
     $legacy = (new DatabaseConversationStore)->storeConversation($this->actor->participantType, $this->actor->participantId, 'Legacy');
     $id = $this->store->storeConversation($this->actor->participantType, $this->actor->participantId, 'Current');

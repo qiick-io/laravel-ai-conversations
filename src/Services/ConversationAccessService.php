@@ -18,6 +18,9 @@ use Qiick\AiConversations\Models\ConversationContext;
 /** @api Applies one live owner-and-organisation check to lists, IDs and SDK interactions. */
 final readonly class ConversationAccessService
 {
+    /** @internal Name of the owner-and-organisation scope on the builder that visibleTo() returns. */
+    public const string PERIMETER_SCOPE = 'ai-conversations.perimeter';
+
     public function __construct(private Container $container) {}
 
     public function actor(): ?ConversationActorData
@@ -35,10 +38,21 @@ final readonly class ConversationAccessService
     public function visibleTo(object $participant): Builder
     {
         $actor = $this->actor();
+        $visibleActor = $actor !== null && $actor->matches(Conversation::participantType($participant), Conversation::participantKey($participant))
+            ? $actor
+            : null;
 
-        return $actor !== null && $actor->matches(Conversation::participantType($participant), Conversation::participantKey($participant))
-            ? $this->forActor($actor)
-            : Conversation::query()->whereRaw('1 = 0');
+        // Eloquent groups the caller's own filters before it adds a scope, so a later orWhere() cannot widen the perimeter.
+        return Conversation::query()->useWritePdo()->withGlobalScope(self::PERIMETER_SCOPE, function (Builder $query) use ($visibleActor): void {
+            if ($visibleActor === null) {
+                $query->whereRaw('1 = 0');
+
+                return;
+            }
+
+            $query->where('participant_type', $visibleActor->participantType)->where('participant_id', $visibleActor->participantId)
+                ->whereIn('id', $this->organisationConversationIds($visibleActor->organisationId));
+        });
     }
 
     /** Resolves a public ID or a legacy SDK ID through the same perimeter. */
