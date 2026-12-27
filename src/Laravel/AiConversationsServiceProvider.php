@@ -23,6 +23,7 @@ use Qiick\AiConversations\Policies\AccessConversationPolicy;
 use Qiick\AiConversations\Services\ConversationAccessService;
 use Qiick\AiConversations\Services\ConversationAuditService;
 use Qiick\AiConversations\Services\ConversationConfigurationService;
+use Qiick\AiConversations\Services\ConversationStreamBindingService;
 use Qiick\AiConversations\Storage\OrganisationConversationStore;
 use Qiick\AiConversations\Storage\UtcDatabaseConversationStore;
 
@@ -33,6 +34,7 @@ final class AiConversationsServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__.'/../../config/ai-conversations.php', 'ai-conversations');
         $this->app->bindIf(ConversationPolicyContract::class, AccessConversationPolicy::class);
+        $this->app->scoped(ConversationStreamBindingService::class);
         $this->app->extend(ConversationStore::class, static function (mixed $store, Application $application): ConversationStore {
             if (! is_object($store) || $store::class !== DatabaseConversationStore::class) {
                 throw new LogicException('AI Conversations requires the stock Laravel AI SDK DatabaseConversationStore binding.');

@@ -20,6 +20,7 @@ final readonly class ConversationTurnService
     public function __construct(
         private ConversationAccessService $access,
         private ConversationConfigurationService $configuration,
+        private ConversationStreamBindingService $streams,
     ) {}
 
     /**
@@ -42,23 +43,37 @@ final readonly class ConversationTurnService
         }
     }
 
-    /** Keep the lease through iteration, including callbacks where the SDK stores its response. */
+    /**
+     * Keep the lease through iteration, including callbacks where the SDK stores its response.
+     * The stream must come from the SDK for this conversation: the guard follows the
+     * conversation the SDK captured when stream() was called and refuses another one.
+     */
     public function wrapStream(object $participant, ?string $conversationId, int $leaseSeconds, StreamableAgentResponse $stream, ?Closure $before = null): StreamableAgentResponse
     {
+        $captured = $stream->conversationId;
+
+        if ($conversationId !== null && $captured !== null && $captured !== $conversationId) {
+            throw new AuthorizationException('The assistant conversation is unavailable.');
+        }
+
+        // For a new conversation the SDK surfaces a provisional ID that is not stored yet.
+        $continued = $conversationId ?? ($captured !== null && Conversation::query()->useWritePdo()->whereKey($captured)->exists() ? $captured : null);
         $boundOrganisationId = null;
 
-        // A new conversation has no ID until the SDK stores it, so replay is bound to the organisation of the first iteration.
-        return new GuardedConversationStreamResponse($stream, function (?string $streamConversationId) use ($participant, $conversationId, $leaseSeconds, &$boundOrganisationId): ?Lock {
+        return new GuardedConversationStreamResponse($stream, function (?string $storedConversationId) use ($participant, $continued, $leaseSeconds, &$boundOrganisationId): ?Lock {
             $organisationId = $this->access->authorizeActor()->organisationId;
 
+            // Replay stays with the organisation of the first iteration, also before a new conversation is stored.
             if ($boundOrganisationId !== null && $boundOrganisationId !== $organisationId) {
                 throw new AuthorizationException('The assistant conversation is unavailable.');
             }
 
             $boundOrganisationId = $organisationId;
+            $lock = $this->acquire($participant, $continued ?? $storedConversationId, $leaseSeconds);
+            $this->streams->bind($continued);
 
-            return $this->acquire($participant, $conversationId ?? $streamConversationId, $leaseSeconds);
-        }, $before);
+            return $lock;
+        }, fn () => $this->streams->clear(), $before);
     }
 
     private function acquire(object $participant, ?string $conversationId, int $leaseSeconds): ?Lock

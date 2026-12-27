@@ -14,8 +14,14 @@ use Traversable;
 /** @internal Keeps the policy and lease active for initial streaming and replay. */
 final class GuardedConversationStreamResponse extends StreamableAgentResponse
 {
-    /** @param Closure(?string): ?Lock $acquire Receives the conversation ID the stream holds, which a new conversation gains when it is stored. */
-    public function __construct(StreamableAgentResponse $stream, private readonly Closure $acquire, ?Closure $before)
+    /** The ID the SDK stored the conversation under, known only once the first iteration completed. */
+    private ?string $storedConversationId = null;
+
+    /**
+     * @param  Closure(?string): ?Lock  $acquire  Receives the stored conversation ID, null before the SDK stored a new conversation.
+     * @param  Closure(): void  $settle  Runs once the SDK has started the stream and when iteration ends.
+     */
+    public function __construct(StreamableAgentResponse $stream, private readonly Closure $acquire, private readonly Closure $settle, ?Closure $before)
     {
         parent::__construct($stream->invocationId, static function () use ($stream, $before): iterable {
             $before?->__invoke();
@@ -23,17 +29,26 @@ final class GuardedConversationStreamResponse extends StreamableAgentResponse
             yield from $stream;
         }, new Meta);
         $this->withinConversation($stream->conversationId, $stream->conversationUser);
-        $stream->then(fn (StreamedAgentResponse $response): StreamableAgentResponse => $this->adoptStateFrom($response));
+        $stream->then(function (StreamedAgentResponse $response): StreamableAgentResponse {
+            $this->storedConversationId = $response->conversationId;
+
+            return $this->adoptStateFrom($response);
+        });
     }
 
     /** @return Traversable<mixed, mixed> */
     public function getIterator(): Traversable
     {
-        $lock = ($this->acquire)($this->conversationId);
+        $lock = ($this->acquire)($this->storedConversationId);
 
         try {
-            yield from parent::getIterator();
+            foreach (parent::getIterator() as $key => $event) {
+                ($this->settle)();
+
+                yield $key => $event;
+            }
         } finally {
+            ($this->settle)();
             $lock?->release();
         }
     }
