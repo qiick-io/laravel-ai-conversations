@@ -10,22 +10,23 @@ The package supports PHP 8.4 and 8.5, Laravel 12 and 13, and Laravel AI SDK 1.4.
 
 The package is in its 1.0 release candidate phase. Require it with the `@RC` stability flag until 1.0.0 ships.
 
+Run the SDK migration before the context migration, which has a foreign key to the SDK conversations table. `vendor:publish` gives a published migration the current date, so publish the SDK migration first, then the package migration, and turn off the package's own copy:
+
 ```bash
 composer require 'qiick/laravel-ai-conversations:^1.0@RC'
 php artisan vendor:publish --provider='Laravel\Ai\AiServiceProvider'
 php artisan vendor:publish --tag=ai-conversations-config
+php artisan vendor:publish --tag=ai-conversations-migrations
 ```
 
-Skip the SDK publish step if the application already manages its SDK migrations. Keep the stock SDK database store binding. Configure MySQL and MariaDB connections with a UTC session time zone.
-Set `ai-conversations.organisations_table` before the first migration if the
-context table should reference a UUID-keyed organisation table on the same
-connection as the SDK tables. The package loads its context migration by default.
-Ensure the SDK migrations run before it.
+In the published `config/ai-conversations.php`, set `'migrations_load' => false`, so the package does not also load the copy in `vendor/`. Set `ai-conversations.organisations_table` before the first migration if the context table should reference a UUID-keyed organisation table on the same connection as the SDK tables. Then migrate and check:
 
 ```bash
 php artisan migrate
 php artisan ai-conversations:check
 ```
+
+An application that already manages its SDK migrations skips the SDK publish step and publishes only the package migration, after its SDK migration. Keep the stock SDK database store binding. Configure MySQL and MariaDB connections with a UTC session time zone.
 
 Run `ai-conversations:check` in the deployment pipeline after migrations. A
 successful check verifies configuration, the writer schema and the configured turn lock store.

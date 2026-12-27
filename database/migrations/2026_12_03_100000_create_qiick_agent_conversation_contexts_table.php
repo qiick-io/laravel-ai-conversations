@@ -31,7 +31,8 @@ return new class extends AiMigration
 
             $table->index(['organisation_id', 'conversation_id'], ConversationContext::ORGANISATION_INDEX);
             $table->json('metadata');
-            $table->unsignedSmallInteger('schema_version')->default(ConversationContext::SCHEMA_VERSION);
+            // Frozen at the first format version: a later ConversationContext::SCHEMA_VERSION must not change this released migration.
+            $table->unsignedSmallInteger('schema_version')->default(1);
             $table->dateTime('created_at');
             $table->dateTime('updated_at');
         });

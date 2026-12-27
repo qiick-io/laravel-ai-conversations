@@ -2,7 +2,12 @@
 
 ## Upgrading from `dev-develop` to 1.0.0-rc.1
 
-Replace the `dev-develop` constraint with `^1.0@RC` in the product's `composer.json` and run `composer update qiick/laravel-ai-conversations`. Then run `php artisan ai-conversations:check`. If it reports schema problems, the tables come from an earlier `develop`: follow [Upgrading from a beta](#upgrading-from-a-beta).
+Replace the `dev-develop` constraint with `^1.0@RC` in the product's `composer.json` and run `composer update qiick/laravel-ai-conversations`. Then do every step below, also when the schema check passes: the check does not see renamed settings, the retention default or old workers.
+
+1. **Configuration.** Rename the keys of an older published `config/ai-conversations.php` as the table under [Upgrading from a beta](#upgrading-from-a-beta) lists. Retention now defaults to 365 inactive days: set `ai-conversations.retention.days` to `null` to keep unlimited retention. Set `ai-conversations.participant_type` to the stored participant model or morph alias.
+2. **Scheduler.** Replace any scheduled `ai-conversations:prune` with `ai-conversations:prune-conversations`, or leave `ai-conversations.retention.schedule` on. Preview the first run with `php artisan ai-conversations:prune-conversations --dry-run`. Several scheduler hosts need a shared cache.
+3. **Workers.** Stop and drain web and queue workers that run an older build before you deploy: turn leases now use the `ai-conversations:v1:turn:` key and the store in `ai-conversations.lock.store`. Start the workers with the new build only.
+4. **Config cache.** Clear a cached configuration, rebuild it with the deployment settings and run `php artisan ai-conversations:check`. If it reports schema problems, the tables come from an earlier `develop`: follow [Upgrading from a beta](#upgrading-from-a-beta).
 
 From 1.0.0-rc.1 on, the context migration is frozen: later versions never edit it and add forward-only migrations instead.
 

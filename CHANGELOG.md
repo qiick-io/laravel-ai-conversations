@@ -12,6 +12,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
   context creation, owner authorization and turn locking.
 - Subject export and erasure, configurable pruning and lifecycle audit events.
 - The `ai-conversations:check` deployment check for the SDK and context tables.
+- Laravel Boost guidelines and the `qiick-ai-conversations-resume-turn` skill, installed with `php artisan boost:install`.
 
 ### Changed
 
