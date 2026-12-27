@@ -37,7 +37,7 @@
         "pestphp/pest": "^4.0",
         "pestphp/pest-plugin-mutate": "^4.0",
         "phpstan/phpstan": "^2.1",
-        "qiick/laravel-access": "dev-develop"
+        "qiick/laravel-access": "^1.0@RC"
     },
     "suggest": {
         "qiick/laravel-access": "Resolves the verified actor and their active organisation."
