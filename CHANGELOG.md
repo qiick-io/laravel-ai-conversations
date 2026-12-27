@@ -29,11 +29,18 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Turn locks use a configurable store and a versioned key. Retention defaults to 365 inactive days and runs through `ai-conversations:prune-conversations`.
 - Lifecycle events include committed approval writes. Hosts can remove complete organisation histories and receive SDK, public and organisation IDs for artifact cleanup.
 
+### Security
+
+- **Visible perimeter.** The builder from `ConversationAccessService::visibleTo()` applies the owner and organisation filter as a scope. An `orWhere()` the caller adds can no longer return conversations of another owner or organisation, also when no actor is resolved.
+- **Account state.** The default `AccessConversationPolicy` denies access when the account table has no `deactivated_at` column, instead of treating every account as active.
+
 ### Upgrade notes
 
 Pre-release schema changes are part of the context create migration. Reset disposable beta tables before evaluating the new schema. Keep populated tables and apply the equivalent host-owned schema changes. See the [beta-to-1.0 upgrade guide](UPGRADING.md#upgrading-from-a-beta).
 
 Replace `dev-develop` with `^1.0@RC`. The context migration is frozen from this release on. See [UPGRADING.md](UPGRADING.md#upgrading-from-dev-develop-to-100-rc1).
+
+A host that uses the default Access policy needs a nullable `deactivated_at` column on its users table, as the fleet users schema has. Without it, every conversation access is denied.
 
 [Unreleased]: https://github.com/qiick-io/laravel-ai-conversations/compare/v1.0.0-rc.1...develop
 [1.0.0-rc.1]: https://github.com/qiick-io/laravel-ai-conversations/releases/tag/v1.0.0-rc.1

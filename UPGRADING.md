@@ -6,8 +6,10 @@ Replace the `dev-develop` constraint with `^1.0@RC` in the product's `composer.j
 
 1. **Configuration.** Rename the keys of an older published `config/ai-conversations.php` as the table under [Upgrading from a beta](#upgrading-from-a-beta) lists. Retention now defaults to 365 inactive days: set `ai-conversations.retention.days` to `null` to keep unlimited retention. Set `ai-conversations.participant_type` to the stored participant model or morph alias.
 2. **Scheduler.** Replace any scheduled `ai-conversations:prune` with `ai-conversations:prune-conversations`, or leave `ai-conversations.retention.schedule` on. Preview the first run with `php artisan ai-conversations:prune-conversations --dry-run`. Several scheduler hosts need a shared cache.
-3. **Workers.** Stop and drain web and queue workers that run an older build before you deploy: turn leases now use the `ai-conversations:v1:turn:` key and the store in `ai-conversations.lock.store`. Start the workers with the new build only.
-4. **Config cache.** Clear a cached configuration, rebuild it with the deployment settings and run `php artisan ai-conversations:check`. If it reports schema problems, the tables come from an earlier `develop`: follow [Upgrading from a beta](#upgrading-from-a-beta).
+3. **Stop old workers.** Stop and drain web and queue workers that run an older build before you deploy: turn leases now use the `ai-conversations:v1:turn:` key and the store in `ai-conversations.lock.store`.
+4. **Check.** Clear a cached configuration, rebuild it with the deployment settings and run `php artisan ai-conversations:check`. If it reports schema problems, the tables come from an earlier `develop`: follow [Upgrading from a beta](#upgrading-from-a-beta).
+5. **Start workers.** Start web and queue workers with the new build only after the configuration and schema checks pass.
+6. **Accounts.** With the default Access policy, the users table needs a nullable `deactivated_at` column. Without it, every conversation access is denied.
 
 From 1.0.0-rc.1 on, the context migration is frozen: later versions never edit it and add forward-only migrations instead.
 
