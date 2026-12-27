@@ -114,6 +114,9 @@ it('uses the verified web actor and active Access team and locks the live accoun
         AccessContext::enter(new ActorContextData(ActorKindEnum::ApiKey, $member));
         expect($policy->actor())->toBeNull();
         AccessContext::enter(new ActorContextData(ActorKindEnum::WebSession, $member));
+        expect($policy->actor())->toEqual($actor);
+        Schema::table('conversation_test_accounts', fn (Blueprint $table) => $table->dropColumn('deactivated_at'));
+        expect($policy->actor())->toBeNull()->and(fn () => $lockActor($actor))->toThrow(AuthorizationException::class);
         DB::table('conversation_test_accounts')->where('id', 213)->delete();
         expect(fn () => $lockActor($actor))->toThrow(AuthorizationException::class);
     } finally {

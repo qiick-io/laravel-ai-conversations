@@ -61,7 +61,9 @@ final readonly class AccessConversationPolicy implements ConversationPolicyContr
 
     private function isActiveAccount(?Model $account): bool
     {
-        return $account !== null && $account->getRawOriginal('deactivated_at') === null;
+        // A table without the column must not read as an active account, so the host notices at once.
+        return $account !== null && array_key_exists('deactivated_at', $account->getRawOriginal())
+            && $account->getRawOriginal('deactivated_at') === null;
     }
 
     private function currentActor(?Model $member): ?ConversationActorData

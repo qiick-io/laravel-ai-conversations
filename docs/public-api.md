@@ -38,9 +38,9 @@ The `vendor:publish` tags are `ai-conversations-config` and `ai-conversations-mi
 
 ## Access, turns and lifecycle
 
-A policy returns a verified `ConversationActorData` or null. Its participant key must be numeric, and the organisation ID must be a lowercase UUID. Establish the verified scope using that immutable ID. The default `AccessConversationPolicy` accepts verified Access web actors backed by an active user principal for that organisation.
+A policy returns a verified `ConversationActorData` or null. Its participant key must be numeric, and the organisation ID must be a lowercase UUID. Establish the verified scope using that immutable ID. The default `AccessConversationPolicy` accepts verified Access web actors backed by an active user principal for that organisation. It reads the account's nullable `deactivated_at` column and denies access when the account table has no such column.
 
-`ConversationAccessService` exposes `actor()`, `authorizeActor()`, `find($participant, $publicOrSdkId)` and `visibleTo($participant)`. These methods require the verified morph type, participant key and organisation to match the stored context. Group any additional OR filters within a nested `where()` on the returned builder. Pass the resolved SDK ID to the SDK.
+`ConversationAccessService` exposes `actor()`, `authorizeActor()`, `find($participant, $publicOrSdkId)` and `visibleTo($participant)`. These methods require the verified morph type, participant key and organisation to match the stored context. The builder from `visibleTo()` applies that perimeter as a scope, so filters the caller adds, `orWhere()` included, only narrow it. Pass the resolved SDK ID to the SDK.
 
 `lockActor()` runs inside a write transaction and receives the operation and the verified conversation public ID, or null for creation. Recheck account activation and membership under the same locks the host uses for deactivation. The default Access adapter locks the user row first and the matching Access user principal second, on the SDK connection. The owner and organisation determine read scope throughout 1.x. Hosts can restrict writes by operation or public conversation ID.
 
