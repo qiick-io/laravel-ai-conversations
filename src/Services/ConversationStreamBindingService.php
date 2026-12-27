@@ -13,34 +13,26 @@ namespace Qiick\AiConversations\Services;
  */
 final class ConversationStreamBindingService
 {
-    private bool $isBound;
-
-    private ?string $conversationId;
-
-    public function __construct()
-    {
-        $this->clear();
-    }
+    /** @var array{0: ?string}|null The bound conversation in a list, so that a new conversation (null) differs from no binding. */
+    private ?array $binding = null;
 
     public function bind(?string $conversationId): void
     {
-        $this->isBound = true;
-        $this->conversationId = $conversationId;
+        $this->binding = [$conversationId];
     }
 
     public function clear(): void
     {
-        $this->isBound = false;
-        $this->conversationId = null;
+        $this->binding = null;
     }
 
     public function isBound(): bool
     {
-        return $this->isBound;
+        return $this->binding !== null;
     }
 
     public function conversationId(): ?string
     {
-        return $this->conversationId;
+        return $this->binding[0] ?? null;
     }
 }
