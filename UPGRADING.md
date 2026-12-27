@@ -1,5 +1,19 @@
 # Upgrading
 
+## Upgrading from `dev-develop` to 1.0.0-rc.1
+
+Replace the `dev-develop` constraint with `^1.0@RC` in the product's `composer.json` and run `composer update qiick/laravel-ai-conversations`. Then do every step below, also when the schema check passes: the check does not see renamed settings, the retention default or old workers.
+
+1. **Configuration.** Rename the keys of an older published `config/ai-conversations.php` as the table under [Upgrading from a beta](#upgrading-from-a-beta) lists. Retention now defaults to 365 inactive days: set `ai-conversations.retention.days` to `null` to keep unlimited retention. Set `ai-conversations.participant_type` to the stored participant model or morph alias.
+2. **Scheduler.** Replace any scheduled `ai-conversations:prune` with `ai-conversations:prune-conversations`, or leave `ai-conversations.retention.schedule` on. Preview the first run with `php artisan ai-conversations:prune-conversations --dry-run`. Several scheduler hosts need a shared cache.
+3. **Accounts.** With the default Access policy, the users table needs a nullable `deactivated_at` column, as the fleet users schema has. Without it, every conversation access is denied, and `ai-conversations:check` does not inspect the users table: add the column with a product migration before the deploy and verify it yourself.
+4. **Stop old workers.** Stop and drain web and queue workers that run an older build before you deploy: turn leases now use the `ai-conversations:v1:turn:` key and the store in `ai-conversations.lock.store`.
+5. **Check.** Clear a cached configuration, rebuild it with the deployment settings and run `php artisan ai-conversations:check`. If it reports schema problems, the tables come from an earlier `develop`: follow [Upgrading from a beta](#upgrading-from-a-beta).
+6. **Streamed approvals.** Pass every streamed tool-approval resume through `ConversationTurnService::wrapStream()`; an unwrapped stream with approval decisions is refused. Resumes through `prompt()` and queued `InvokeAgent` jobs need no change.
+7. **Start workers.** Start web and queue workers with the new build only after the account column is in place and the configuration and schema checks pass.
+
+From 1.0.0-rc.1 on, the context migration is frozen: later versions never edit it and add forward-only migrations instead.
+
 ## Upgrading from a beta
 
 Upgrading to the 1.0 schema from a beta requires rebuilding disposable beta tables or adopting the updated schema in a host migration. Laravel records migration file names, so `php artisan migrate` will not replay a create migration from a beta.
