@@ -46,6 +46,8 @@ A policy returns a verified `ConversationActorData` or null. Its participant key
 
 A host adapter can delegate account and principal locking to Access before checking product-specific write permissions. Bind the adapter to `ConversationPolicyContract::class` in the host provider.
 
+The SDK runs approved tools before it stores their results. The package therefore calls `lockActor()` with `Approve` when the SDK starts to resume a remembered conversation with approval decisions (its `PromptingAgent` and `StreamingAgent` events), before any approved tool runs, and again when the results are stored. An exception from the adapter stops the resume. A host that fakes events with `Event::fake()` also disables this check in its tests.
+
 ```php
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Gate;
@@ -75,7 +77,7 @@ final readonly class HostConversationPolicy implements ConversationPolicyContrac
 }
 ```
 
-`ConversationTurnService::run($participant, $sdkId, $leaseSeconds, $turn)` holds the lease through provider calls, tools and persistence. Use a null SDK ID for a new conversation and `wrapStream()` for a lazy stream. A competing turn throws `ConversationTurnConflictException`, which renders as HTTP 409. The store must support atomic locks and share the same lock namespace across all web and queue workers. Size the lease longer than the longest allowed complete turn, including provider, tool and persistence timeouts. Set job and request timeouts below the lease.
+`ConversationTurnService::run($participant, $sdkId, $leaseSeconds, $turn)` holds the lease through provider calls, tools and persistence. Use a null SDK ID for a new conversation and `wrapStream()` for a lazy stream. A wrapped stream is bound to the organisation of its first iteration, and once the SDK has stored a new conversation, a replay checks that conversation like an existing one. A competing turn throws `ConversationTurnConflictException`, which renders as HTTP 409. The store must support atomic locks and share the same lock namespace across all web and queue workers. Size the lease longer than the longest allowed complete turn, including provider, tool and persistence timeouts. Set job and request timeouts below the lease.
 
 To resume a conversation, resolve its public ID in the verified user's scope
 before passing the SDK ID to the agent. Run the entire prompt and persistence

@@ -12,18 +12,26 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Str;
+use Laravel\Ai\Approvals\Decisions;
 use Laravel\Ai\Approvals\PendingApproval;
+use Laravel\Ai\Concerns\RemembersConversations;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\ConversationStore;
 use Laravel\Ai\Contracts\Providers\TextProvider;
+use Laravel\Ai\Events\PromptingAgent;
+use Laravel\Ai\Events\StreamingAgent;
 use Laravel\Ai\Messages\UserMessage;
 use Laravel\Ai\Models\Conversation;
 use Laravel\Ai\Models\ConversationMessage;
+use Laravel\Ai\Promptable;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Responses\AgentResponse;
+use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Responses\Data\ToolResult;
+use Laravel\Ai\Responses\StreamableAgentResponse;
 use Laravel\Ai\Storage\DatabaseConversationStore;
+use Laravel\Ai\Streaming\Events\TextDelta;
 use Qiick\AiConversations\Contracts\ConversationArtifactEraserContract;
 use Qiick\AiConversations\Contracts\ConversationPolicyContract;
 use Qiick\AiConversations\Data\ConversationActorData;
@@ -350,4 +358,55 @@ it('uses the configured cache store and a package-versioned lease key', function
         ->and(fn () => $turns->run($this->owner, $id, 60, fn () => null))->toThrow(ConversationTurnConflictException::class, 'An assistant turn is already running.');
     $defaultLease->release();
     $configuredLease->release();
+});
+
+it('authorizes a tool approval before the SDK resumes and runs the approved tools', function (): void {
+    $id = $this->store->storeConversation($this->actor->participantType, 130, 'Approval');
+    $publicId = ConversationContext::query()->sole()->public_id;
+    $agent = new class implements Agent
+    {
+        use Promptable, RemembersConversations;
+
+        public function instructions(): string
+        {
+            return 'Example';
+        }
+    };
+    $provider = Mockery::mock(TextProvider::class);
+    $resume = new AgentPrompt($agent->continue($id, as: $this->owner), '', [], $provider, 'example', approvalDecisions: Decisions::from(['call' => true]));
+    $turn = new AgentPrompt($agent, 'Plain turn', [], $provider, 'example');
+
+    $guard = Mockery::mock(ConversationPolicyContract::class);
+    $guard->shouldReceive('actor')->andReturn($this->actor);
+    $guard->expects('lockActor')->with($this->actor, ConversationOperationEnum::Approve, $publicId)->twice()
+        ->andThrow(new AuthorizationException('Approver required'));
+    app()->instance(ConversationPolicyContract::class, $guard);
+    expect(fn () => event(new PromptingAgent('invocation', $resume)))->toThrow(AuthorizationException::class, 'Approver required')
+        ->and(fn () => event(new StreamingAgent('invocation', $resume)))->toThrow(AuthorizationException::class, 'Approver required');
+    event(new PromptingAgent('invocation', $turn));
+    event(new PromptingAgent('invocation', new AgentPrompt(Mockery::mock(Agent::class), '', [], $provider, 'example', approvalDecisions: Decisions::from(['call' => true]))));
+    event(new PromptingAgent('invocation', new AgentPrompt((clone $agent)->forUser($this->owner), '', [], $provider, 'example', approvalDecisions: Decisions::from(['call' => true]))));
+
+    app()->instance(ConversationPolicyContract::class, $this->policy);
+    event(new StreamingAgent('invocation', $resume));
+    $this->policy->current = ConversationActorData::forParticipant($this->owner, (string) Str::uuid7());
+    expect(fn () => event(new PromptingAgent('invocation', $resume)))->toThrow(AuthorizationException::class);
+});
+
+it('binds the replay of a new conversation stream to its first organisation', function (): void {
+    $event = new TextDelta('event', 'message', 'New', 1);
+    $raw = new StreamableAgentResponse('invocation', fn (): array => [$event], new Meta);
+    $stream = app(ConversationTurnService::class)->wrapStream($this->owner, null, 60, $raw);
+    expect(iterator_to_array($stream))->toBe([$event])->and(iterator_to_array($stream))->toBe([$event]);
+
+    $this->policy->current = ConversationActorData::forParticipant($this->owner, (string) Str::uuid7());
+    expect(fn () => iterator_to_array($stream))->toThrow(AuthorizationException::class);
+
+    $this->policy->current = $this->actor;
+    $id = $this->store->storeConversation($this->actor->participantType, 130, 'Stored during the stream');
+    $stored = new StreamableAgentResponse('invocation', fn (): array => [$event], new Meta);
+    $guarded = app(ConversationTurnService::class)->wrapStream($this->owner, null, 60, $stored);
+    $guarded->withinConversation($id, $this->owner);
+    expect(iterator_to_array($guarded))->toBe([$event]);
+    expect(Cache::lock('ai-conversations:v1:turn:'.$id, 1)->get())->toBeTrue();
 });

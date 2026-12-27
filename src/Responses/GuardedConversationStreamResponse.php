@@ -14,7 +14,7 @@ use Traversable;
 /** @internal Keeps the policy and lease active for initial streaming and replay. */
 final class GuardedConversationStreamResponse extends StreamableAgentResponse
 {
-    /** @param Closure(): ?Lock $acquire */
+    /** @param Closure(?string): ?Lock $acquire Receives the conversation ID the stream holds, which a new conversation gains when it is stored. */
     public function __construct(StreamableAgentResponse $stream, private readonly Closure $acquire, ?Closure $before)
     {
         parent::__construct($stream->invocationId, static function () use ($stream, $before): iterable {
@@ -29,7 +29,7 @@ final class GuardedConversationStreamResponse extends StreamableAgentResponse
     /** @return Traversable<mixed, mixed> */
     public function getIterator(): Traversable
     {
-        $lock = ($this->acquire)();
+        $lock = ($this->acquire)($this->conversationId);
 
         try {
             yield from parent::getIterator();

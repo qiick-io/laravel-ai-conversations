@@ -45,7 +45,20 @@ final readonly class ConversationTurnService
     /** Keep the lease through iteration, including callbacks where the SDK stores its response. */
     public function wrapStream(object $participant, ?string $conversationId, int $leaseSeconds, StreamableAgentResponse $stream, ?Closure $before = null): StreamableAgentResponse
     {
-        return new GuardedConversationStreamResponse($stream, fn (): ?Lock => $this->acquire($participant, $conversationId, $leaseSeconds), $before);
+        $boundOrganisationId = null;
+
+        // A new conversation has no ID until the SDK stores it, so replay is bound to the organisation of the first iteration.
+        return new GuardedConversationStreamResponse($stream, function (?string $streamConversationId) use ($participant, $conversationId, $leaseSeconds, &$boundOrganisationId): ?Lock {
+            $organisationId = $this->access->authorizeActor()->organisationId;
+
+            if ($boundOrganisationId !== null && $boundOrganisationId !== $organisationId) {
+                throw new AuthorizationException('The assistant conversation is unavailable.');
+            }
+
+            $boundOrganisationId = $organisationId;
+
+            return $this->acquire($participant, $conversationId ?? $streamConversationId, $leaseSeconds);
+        }, $before);
     }
 
     private function acquire(object $participant, ?string $conversationId, int $leaseSeconds): ?Lock

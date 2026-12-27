@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace Qiick\AiConversations\Laravel;
 
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 use Laravel\Ai\Contracts\ConversationStore;
+use Laravel\Ai\Events\PromptingAgent;
+use Laravel\Ai\Events\StreamingAgent;
 use Laravel\Ai\Storage\DatabaseConversationStore;
 use LogicException;
 use Qiick\AiConversations\Console\Commands\CheckConversationsCommand;
 use Qiick\AiConversations\Console\Commands\PruneConversationsCommand;
 use Qiick\AiConversations\Contracts\ConversationPolicyContract;
+use Qiick\AiConversations\Listeners\AuthorizeToolApprovalListener;
 use Qiick\AiConversations\Models\ConversationContext;
 use Qiick\AiConversations\Policies\AccessConversationPolicy;
 use Qiick\AiConversations\Services\ConversationAccessService;
@@ -53,6 +57,9 @@ final class AiConversationsServiceProvider extends ServiceProvider
                 throw new InvalidArgumentException(implode(' ', $errors));
             }
         });
+
+        // Laravel matches listeners by exact class, so the streaming subclass needs its own entry.
+        $this->app->make(Dispatcher::class)->listen([PromptingAgent::class, StreamingAgent::class], AuthorizeToolApprovalListener::class);
 
         if ($configuration->shouldLoadMigrations()) {
             $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
