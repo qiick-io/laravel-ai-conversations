@@ -43,14 +43,16 @@ final readonly class AuthorizeToolApprovalListener
             return;
         }
 
-        if ($event instanceof StreamingAgent && ! $this->streams->isBound()) {
+        // A binding counts only for the SDK invocation of the stream that wrapStream() received.
+        if ($event instanceof StreamingAgent && ! $this->streams->isBound($event->invocationId)) {
             throw new AuthorizationException('Wrap a streamed tool approval in ConversationTurnService::wrapStream().');
         }
 
-        $conversationId = $event instanceof StreamingAgent ? $this->streams->conversationId() : $agent->currentConversation();
+        $conversationId = $event instanceof StreamingAgent ? $this->streams->conversationId($event->invocationId) : $agent->currentConversation();
 
+        // A resume needs a stored conversation to approve in; without one there is nothing to authorize.
         if ($conversationId === null) {
-            return;
+            throw new AuthorizationException('The assistant conversation is unavailable.');
         }
 
         $this->lifecycle->connection()->transaction(fn () => $this->access->authorizeStored(

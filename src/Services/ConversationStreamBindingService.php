@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Qiick\AiConversations\Services;
 
 /**
- * @internal Hands the conversation a wrapped stream continues to the approval check.
+ * @internal Hands the conversation a wrapped stream continues to the approval check of that same SDK invocation.
  *
  * The SDK captures a stream's history and approval target when stream() is called,
  * but dispatches StreamingAgent only when iteration starts. The agent can change in
@@ -13,26 +13,26 @@ namespace Qiick\AiConversations\Services;
  */
 final class ConversationStreamBindingService
 {
-    /** @var array{0: ?string}|null The bound conversation in a list, so that a new conversation (null) differs from no binding. */
-    private ?array $binding = null;
+    /** @var array<string, string|null> Conversation per SDK invocation ID; null for a stream that continues no stored conversation. */
+    private array $conversations = [];
 
-    public function bind(?string $conversationId): void
+    public function bind(string $invocationId, ?string $conversationId): void
     {
-        $this->binding = [$conversationId];
+        $this->conversations[$invocationId] = $conversationId;
     }
 
-    public function clear(): void
+    public function release(string $invocationId): void
     {
-        $this->binding = null;
+        unset($this->conversations[$invocationId]);
     }
 
-    public function isBound(): bool
+    public function isBound(string $invocationId): bool
     {
-        return $this->binding !== null;
+        return array_key_exists($invocationId, $this->conversations);
     }
 
-    public function conversationId(): ?string
+    public function conversationId(string $invocationId): ?string
     {
-        return $this->binding[0] ?? null;
+        return $this->conversations[$invocationId] ?? null;
     }
 }

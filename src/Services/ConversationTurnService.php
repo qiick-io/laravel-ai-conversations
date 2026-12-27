@@ -60,7 +60,7 @@ final readonly class ConversationTurnService
         $continued = $conversationId ?? (Conversation::query()->useWritePdo()->whereKey($captured)->exists() ? $captured : null);
         $boundOrganisationId = null;
 
-        return new GuardedConversationStreamResponse($stream, function (?string $storedConversationId) use ($participant, $continued, $leaseSeconds, &$boundOrganisationId): ?Lock {
+        return new GuardedConversationStreamResponse($stream, function (?string $storedConversationId) use ($participant, $continued, $leaseSeconds, $stream, &$boundOrganisationId): ?Lock {
             $organisationId = $this->access->authorizeActor()->organisationId;
 
             // Replay stays with the organisation of the first iteration, also before a new conversation is stored.
@@ -70,10 +70,10 @@ final readonly class ConversationTurnService
 
             $boundOrganisationId = $organisationId;
             $lock = $this->acquire($participant, $continued ?? $storedConversationId, $leaseSeconds);
-            $this->streams->bind($continued);
+            $this->streams->bind($stream->invocationId, $continued);
 
             return $lock;
-        }, fn () => $this->streams->clear(), $before);
+        }, fn () => $this->streams->release($stream->invocationId), $before);
     }
 
     private function acquire(object $participant, ?string $conversationId, int $leaseSeconds): ?Lock

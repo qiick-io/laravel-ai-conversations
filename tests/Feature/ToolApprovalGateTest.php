@@ -18,6 +18,8 @@ use Qiick\AiConversations\Data\ConversationActorData;
 use Qiick\AiConversations\Enums\ConversationOperationEnum;
 use Qiick\AiConversations\Exceptions\ConversationTurnConflictException;
 use Qiick\AiConversations\Models\ConversationContext;
+use Qiick\AiConversations\Services\ConversationLifecycleService;
+use Qiick\AiConversations\Services\ConversationStreamBindingService;
 use Qiick\AiConversations\Services\ConversationTurnService;
 use Qiick\AiConversations\Tests\Support\Approvals\ContractApprovalAgent;
 use Qiick\AiConversations\Tests\Support\Approvals\CountingApprovalTool;
@@ -193,4 +195,59 @@ it('does not lend the binding of a running wrapped stream to an unwrapped resume
     }
 
     expect(CountingApprovalTool::$runs)->toBe(0);
+});
+
+it('does not lend a wrapped stream binding to another invocation that starts before its first event', function (): void {
+    $allowed = ($this->pause)(new RememberingApprovalAgent);
+    $other = ($this->pause)(new RememberingApprovalAgent);
+    $outer = new StreamableAgentResponse('outer-invocation', fn (): array => [new TextDelta('event', 'message', 'Outer', 1)], new Meta);
+    $outer->withinConversation($allowed, $this->owner);
+    $stream = app(ConversationTurnService::class)->wrapStream($this->owner, $allowed, 60, $outer, function () use ($other): void {
+        iterator_to_array((new RememberingApprovalAgent)->continue($other, as: $this->owner)->stream(Decisions::from(['call-1' => true])));
+    });
+
+    expect(fn () => iterator_to_array($stream))->toThrow(AuthorizationException::class, 'Wrap a streamed tool approval');
+    expect(CountingApprovalTool::$runs)->toBe(0);
+});
+
+it('refuses a resume whose approval target is missing or has vanished', function (): void {
+    $agent = new RememberingApprovalAgent;
+    $id = ($this->pause)($agent);
+    $stream = $agent->continue($id, as: $this->owner)->stream(Decisions::from(['call-1' => true]));
+    app(ConversationLifecycleService::class)->deleteSelected($this->owner, [$id]);
+
+    expect(fn () => iterator_to_array(app(ConversationTurnService::class)->wrapStream($this->owner, null, 60, $stream)))
+        ->toThrow(AuthorizationException::class, 'The assistant conversation is unavailable.')
+        ->and(fn () => $agent->continue($id, as: $this->owner)->prompt(Decisions::from(['call-1' => true])))
+        ->toThrow(AuthorizationException::class, 'The assistant conversation is unavailable.')
+        ->and(fn () => (new RememberingApprovalAgent)->forUser($this->owner)->prompt(Decisions::from(['call-1' => true])))
+        ->toThrow(AuthorizationException::class, 'The assistant conversation is unavailable.');
+    expect(CountingApprovalTool::$runs)->toBe(0);
+});
+
+it('binds a wrapped stream only until the SDK has started it', function (): void {
+    $id = ($this->pause)(new RememberingApprovalAgent);
+    $bindings = app(ConversationStreamBindingService::class);
+    $raw = new StreamableAgentResponse('bound-invocation', function () use ($bindings, $id): iterable {
+        expect($bindings->isBound('bound-invocation'))->toBeTrue()
+            ->and($bindings->conversationId('bound-invocation'))->toBe($id);
+        yield new TextDelta('event', 'message', 'First', 1);
+        yield new TextDelta('event', 'message', 'Second', 2);
+    }, new Meta);
+    $raw->withinConversation($id, $this->owner);
+
+    foreach (app(ConversationTurnService::class)->wrapStream($this->owner, $id, 60, $raw) as $event) {
+        expect($bindings->isBound('bound-invocation'))->toBeFalse();
+    }
+
+    expect($bindings->isBound('bound-invocation'))->toBeFalse();
+
+    $failing = new StreamableAgentResponse('failing-invocation', function (): iterable {
+        yield from [];
+
+        throw new RuntimeException('Provider failed.');
+    }, new Meta);
+    $failing->withinConversation($id, $this->owner);
+    expect(fn () => iterator_to_array(app(ConversationTurnService::class)->wrapStream($this->owner, $id, 60, $failing)))->toThrow(RuntimeException::class, 'Provider failed.')
+        ->and($bindings->isBound('failing-invocation'))->toBeFalse();
 });

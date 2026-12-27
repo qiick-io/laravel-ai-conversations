@@ -49,7 +49,7 @@ A host adapter can delegate account and principal locking to Access before check
 The SDK runs approved tools before it stores their results. The package therefore calls `lockActor()` with `Approve` before any approved tool runs, for agents that remember conversations through the SDK trait or only its `RemembersConversations` contract, and again when the results are stored. An exception from the adapter stops the resume.
 
 - `prompt()`, also from a queued `InvokeAgent` job, is checked when the SDK dispatches `PromptingAgent`, in the step that reads the history. A queued job must restore the actor's scope first, as shown below.
-- `stream()` reads the history when it is called but starts only when it is iterated. Pass a streamed resume through `ConversationTurnService::wrapStream()`: the check uses the conversation the SDK captured, even if the agent continues another conversation before iteration. An unwrapped streamed resume is refused.
+- `stream()` reads the history when it is called but starts only when it is iterated. Pass a streamed resume through `ConversationTurnService::wrapStream()`: the check uses the conversation the SDK captured for that stream's own invocation, even if the agent continues another conversation before iteration. An unwrapped streamed resume is refused, and so is a resume without a stored conversation to approve in.
 
 A host that fakes events with `Event::fake()` also disables this check in its tests.
 
