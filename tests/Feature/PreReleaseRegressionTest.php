@@ -21,9 +21,12 @@ use Laravel\Ai\Models\Conversation;
 use Laravel\Ai\Models\ConversationMessage;
 use Laravel\Ai\Prompts\AgentPrompt;
 use Laravel\Ai\Responses\AgentResponse;
+use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Responses\Data\ToolResult;
+use Laravel\Ai\Responses\StreamableAgentResponse;
 use Laravel\Ai\Storage\DatabaseConversationStore;
+use Laravel\Ai\Streaming\Events\TextDelta;
 use Qiick\AiConversations\Contracts\ConversationArtifactEraserContract;
 use Qiick\AiConversations\Contracts\ConversationPolicyContract;
 use Qiick\AiConversations\Data\ConversationActorData;
@@ -350,4 +353,22 @@ it('uses the configured cache store and a package-versioned lease key', function
         ->and(fn () => $turns->run($this->owner, $id, 60, fn () => null))->toThrow(ConversationTurnConflictException::class, 'An assistant turn is already running.');
     $defaultLease->release();
     $configuredLease->release();
+});
+
+it('binds the replay of a new conversation stream to its first organisation', function (): void {
+    $event = new TextDelta('event', 'message', 'New', 1);
+    $raw = new StreamableAgentResponse('invocation', fn (): array => [$event], new Meta);
+    $stream = app(ConversationTurnService::class)->wrapStream($this->owner, null, 60, $raw);
+    expect(iterator_to_array($stream))->toBe([$event])->and(iterator_to_array($stream))->toBe([$event]);
+
+    $this->policy->current = ConversationActorData::forParticipant($this->owner, (string) Str::uuid7());
+    expect(fn () => iterator_to_array($stream))->toThrow(AuthorizationException::class);
+
+    $this->policy->current = $this->actor;
+    $id = $this->store->storeConversation($this->actor->participantType, 130, 'Stored during the stream');
+    $stored = new StreamableAgentResponse('invocation', fn (): array => [$event], new Meta);
+    $guarded = app(ConversationTurnService::class)->wrapStream($this->owner, null, 60, $stored);
+    $guarded->withinConversation($id, $this->owner);
+    expect(iterator_to_array($guarded))->toBe([$event]);
+    expect(Cache::lock('ai-conversations:v1:turn:'.$id, 1)->get())->toBeTrue();
 });

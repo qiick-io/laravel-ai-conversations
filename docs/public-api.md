@@ -46,6 +46,13 @@ A policy returns a verified `ConversationActorData` or null. Its participant key
 
 A host adapter can delegate account and principal locking to Access before checking product-specific write permissions. Bind the adapter to `ConversationPolicyContract::class` in the host provider.
 
+The SDK runs approved tools before it stores their results. The package therefore calls `lockActor()` with `Approve` before any approved tool runs, for agents that remember conversations through the SDK trait or only its `RemembersConversations` contract, and again when the results are stored. An exception from the adapter stops the resume.
+
+- `prompt()`, also from a queued `InvokeAgent` job, is checked when the SDK dispatches `PromptingAgent`, in the step that reads the history. A queued job must restore the actor's scope first, as shown below.
+- `stream()` reads the history when it is called but starts only when it is iterated. Pass a streamed resume through `ConversationTurnService::wrapStream()`: the check uses the conversation the SDK captured for that stream's own invocation, even if the agent continues another conversation before iteration. An unwrapped streamed resume is refused, and so is a resume without a stored conversation to approve in.
+
+A host that fakes events with `Event::fake()` also disables this check in its tests.
+
 ```php
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\Gate;
@@ -75,7 +82,7 @@ final readonly class HostConversationPolicy implements ConversationPolicyContrac
 }
 ```
 
-`ConversationTurnService::run($participant, $sdkId, $leaseSeconds, $turn)` holds the lease through provider calls, tools and persistence. Use a null SDK ID for a new conversation and `wrapStream()` for a lazy stream. A competing turn throws `ConversationTurnConflictException`, which renders as HTTP 409. The store must support atomic locks and share the same lock namespace across all web and queue workers. Size the lease longer than the longest allowed complete turn, including provider, tool and persistence timeouts. Set job and request timeouts below the lease.
+`ConversationTurnService::run($participant, $sdkId, $leaseSeconds, $turn)` holds the lease through provider calls, tools and persistence. Use a null SDK ID for a new conversation and `wrapStream()` for a lazy stream. `wrapStream()` refuses a stream whose SDK conversation differs from the given ID. A wrapped stream is bound to the organisation of its first iteration. For a new conversation the SDK shows a provisional ID before it stores the conversation: the first iteration runs without a turn lease, and a replay after the SDK stored the conversation takes the lease and checks it like an existing one. A competing turn throws `ConversationTurnConflictException`, which renders as HTTP 409. The store must support atomic locks and share the same lock namespace across all web and queue workers. Size the lease longer than the longest allowed complete turn, including provider, tool and persistence timeouts. Set job and request timeouts below the lease.
 
 To resume a conversation, resolve its public ID in the verified user's scope
 before passing the SDK ID to the agent. Run the entire prompt and persistence
