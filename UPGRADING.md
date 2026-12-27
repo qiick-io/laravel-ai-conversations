@@ -1,5 +1,11 @@
 # Upgrading
 
+## Upgrading from `dev-develop` to 1.0.0-rc.1
+
+Replace the `dev-develop` constraint with `^1.0@RC` in the product's `composer.json` and run `composer update qiick/laravel-ai-conversations`. Then run `php artisan ai-conversations:check`. If it reports schema problems, the tables come from an earlier `develop`: follow [Upgrading from a beta](#upgrading-from-a-beta).
+
+From 1.0.0-rc.1 on, the context migration is frozen: later versions never edit it and add forward-only migrations instead.
+
 ## Upgrading from a beta
 
 Upgrading to the 1.0 schema from a beta requires rebuilding disposable beta tables or adopting the updated schema in a host migration. Laravel records migration file names, so `php artisan migrate` will not replay a create migration from a beta.

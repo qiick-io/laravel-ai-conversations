@@ -8,10 +8,10 @@ Organisation-scoped conversation memory for the Laravel AI SDK. The package keep
 
 The package supports PHP 8.4 and 8.5, Laravel 12 and 13, and Laravel AI SDK 1.4.2 or later in the 1.x line. The database matrix covers SQLite, MySQL, MariaDB and PostgreSQL.
 
-The package is pre-release. Use `dev-develop` for evaluation until there is a tagged release. The first 1.0 release candidate follows a compatible Laravel Access 1.x release.
+The package is in its 1.0 release candidate phase. Require it with the `@RC` stability flag until 1.0.0 ships.
 
 ```bash
-composer require 'qiick/laravel-ai-conversations:dev-develop'
+composer require 'qiick/laravel-ai-conversations:^1.0@RC'
 php artisan vendor:publish --provider='Laravel\Ai\AiServiceProvider'
 php artisan vendor:publish --tag=ai-conversations-config
 ```
