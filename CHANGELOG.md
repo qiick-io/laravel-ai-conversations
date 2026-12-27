@@ -33,6 +33,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 - **Visible perimeter.** The builder from `ConversationAccessService::visibleTo()` applies the owner and organisation filter as a scope. An `orWhere()` the caller adds can no longer return conversations of another owner or organisation, also when no actor is resolved.
 - **Account state.** The default `AccessConversationPolicy` denies access when the account table has no `deactivated_at` column, instead of treating every account as active.
+- **Tool approvals.** The package checks the `Approve` operation before the Laravel AI SDK runs an approved tool, for `prompt()`, queued `InvokeAgent` jobs and streams, and for agents that remember conversations through the SDK trait or only its contract. Before, the check ran only when the SDK stored the results, after the tools had run. A streamed resume is checked against the conversation the SDK captured for that invocation. An unwrapped streamed resume, and a resume without a stored conversation, are refused.
+- **Stream replay.** `ConversationTurnService::wrapStream()` refuses a stream whose SDK conversation differs from the given ID, binds replay to the organisation of the first iteration and, for a new conversation, takes the lease and checks the conversation once the SDK has stored it. The first iteration of a new remembered stream is no longer refused.
 
 ### Upgrade notes
 
@@ -41,6 +43,8 @@ Pre-release schema changes are part of the context create migration. Reset dispo
 Replace `dev-develop` with `^1.0@RC`. The context migration is frozen from this release on. See [UPGRADING.md](UPGRADING.md#upgrading-from-dev-develop-to-100-rc1).
 
 A host that uses the default Access policy needs a nullable `deactivated_at` column on its users table, as the fleet users schema has. Without it, every conversation access is denied.
+
+Pass every streamed tool-approval resume through `ConversationTurnService::wrapStream()`. An unwrapped stream with approval decisions throws `AuthorizationException`.
 
 [Unreleased]: https://github.com/qiick-io/laravel-ai-conversations/compare/v1.0.0-rc.1...develop
 [1.0.0-rc.1]: https://github.com/qiick-io/laravel-ai-conversations/releases/tag/v1.0.0-rc.1
