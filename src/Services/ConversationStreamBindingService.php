@@ -13,9 +13,14 @@ namespace Qiick\AiConversations\Services;
  */
 final class ConversationStreamBindingService
 {
-    private bool $isBound = false;
+    private bool $isBound;
 
-    private ?string $conversationId = null;
+    private ?string $conversationId;
+
+    public function __construct()
+    {
+        $this->clear();
+    }
 
     public function bind(?string $conversationId): void
     {

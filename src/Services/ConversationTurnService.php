@@ -57,7 +57,7 @@ final readonly class ConversationTurnService
         }
 
         // For a new conversation the SDK surfaces a provisional ID that is not stored yet.
-        $continued = $conversationId ?? ($captured !== null && Conversation::query()->useWritePdo()->whereKey($captured)->exists() ? $captured : null);
+        $continued = $conversationId ?? (Conversation::query()->useWritePdo()->whereKey($captured)->exists() ? $captured : null);
         $boundOrganisationId = null;
 
         return new GuardedConversationStreamResponse($stream, function (?string $storedConversationId) use ($participant, $continued, $leaseSeconds, &$boundOrganisationId): ?Lock {

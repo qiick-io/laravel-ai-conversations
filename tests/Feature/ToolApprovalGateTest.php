@@ -9,7 +9,10 @@ use Laravel\Ai\Approvals\Decisions;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Jobs\InvokeAgent;
 use Laravel\Ai\Models\Conversation;
+use Laravel\Ai\Responses\Data\Meta;
 use Laravel\Ai\Responses\Data\ToolCall;
+use Laravel\Ai\Responses\StreamableAgentResponse;
+use Laravel\Ai\Streaming\Events\TextDelta;
 use Qiick\AiConversations\Contracts\ConversationPolicyContract;
 use Qiick\AiConversations\Data\ConversationActorData;
 use Qiick\AiConversations\Enums\ConversationOperationEnum;
@@ -147,4 +150,47 @@ it('streams a new remembered conversation and binds its replay to the stored con
 
     $this->policy->current = ConversationActorData::forParticipant($this->owner, (string) Str::uuid7());
     expect(fn () => iterator_to_array($stream))->toThrow(AuthorizationException::class);
+});
+
+it('does not check the approval for a plain turn on a conversation whose approval is refused', function (Agent $agent): void {
+    $id = ($this->pause)($agent);
+    $this->policy->deniedApprovals = [($this->publicId)($id)];
+    $agent::fake(['Plain answer.']);
+
+    expect($agent->continue($id, as: $this->owner)->prompt('Something else')->text)->toBe('Plain answer.')
+        ->and(CountingApprovalTool::$runs)->toBe(0);
+})->with('remembering agents');
+
+it('takes the lease of the conversation a wrapped stream really continues', function (): void {
+    $id = ($this->pause)(new RememberingApprovalAgent);
+    $leaseIsHeld = fn (): bool => ! Cache::lock('ai-conversations:v1:turn:'.$id, 1)->get();
+    $continued = new StreamableAgentResponse('invocation', function () use ($leaseIsHeld): iterable {
+        expect($leaseIsHeld())->toBeTrue();
+        yield new TextDelta('event', 'message', 'Continued', 1);
+    }, new Meta);
+    $continued->withinConversation($id, $this->owner);
+    iterator_to_array(app(ConversationTurnService::class)->wrapStream($this->owner, null, 60, $continued));
+
+    $unlabelled = new StreamableAgentResponse('invocation', function () use ($leaseIsHeld): iterable {
+        expect($leaseIsHeld())->toBeTrue();
+        yield new TextDelta('event', 'message', 'Unlabelled', 1);
+    }, new Meta);
+    iterator_to_array(app(ConversationTurnService::class)->wrapStream($this->owner, $id, 60, $unlabelled));
+    expect($leaseIsHeld())->toBeFalse();
+});
+
+it('does not lend the binding of a running wrapped stream to an unwrapped resume', function (): void {
+    $id = ($this->pause)(new RememberingApprovalAgent);
+    $outer = new StreamableAgentResponse('invocation', function (): iterable {
+        yield new TextDelta('event', 'message', 'First', 1);
+        yield new TextDelta('event', 'message', 'Second', 2);
+    }, new Meta);
+    $stream = app(ConversationTurnService::class)->wrapStream($this->owner, null, 60, $outer);
+
+    foreach ($stream as $event) {
+        $nested = (new RememberingApprovalAgent)->continue($id, as: $this->owner)->stream(Decisions::from(['call-1' => true]));
+        expect(fn () => iterator_to_array($nested))->toThrow(AuthorizationException::class, 'Wrap a streamed tool approval');
+    }
+
+    expect(CountingApprovalTool::$runs)->toBe(0);
 });
